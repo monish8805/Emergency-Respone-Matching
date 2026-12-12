@@ -23,5 +23,12 @@ export async function connectMongo(uri: string, dbName: string, nodeId: string, 
     );
   };
 
-  return { initial, onWrite, close: () => client.close() };
+  // The fencing epoch (see app.ts) lives in its own collection, one document per node.
+  const epochs = client.db(dbName).collection<{ _id: string; epoch: number }>("epochs");
+  const initialEpoch = (await epochs.findOne({ _id: nodeId }))?.epoch ?? 0;
+  const onEpoch = async (epoch: number) => {
+    await epochs.updateOne({ _id: nodeId }, { $max: { epoch } }, { upsert: true });
+  };
+
+  return { initial, onWrite, initialEpoch, onEpoch, close: () => client.close() };
 }

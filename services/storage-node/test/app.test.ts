@@ -82,3 +82,37 @@ describe("storage node", () => {
     }
   });
 });
+
+describe("storage node fencing epochs", () => {
+  it("accepts a claimed epoch only if it is higher than any before", async () => {
+    const { app } = createStorageApp("s0-a", 0);
+    expect((await request(app).post("/internal/epoch").send({ epoch: 3 }).expect(200)).body).toEqual({ accepted: true, epoch: 3 });
+    expect((await request(app).post("/internal/epoch").send({ epoch: 3 }).expect(200)).body).toEqual({ accepted: false, epoch: 3 });
+    expect((await request(app).post("/internal/epoch").send({ epoch: 2 }).expect(200)).body).toEqual({ accepted: false, epoch: 3 });
+    await request(app).post("/internal/epoch").send({ epoch: "x" }).expect(400);
+  });
+
+  it("refuses calls from an older epoch and adopts a newer one", async () => {
+    const { app, epoch } = createStorageApp("s0-a", 0);
+    await put(app, "k", { v: 1 }, 1).set("x-epoch", "5").expect(200);
+    expect(epoch()).toBe(5);
+
+    const stale = await put(app, "k", { v: "old leader" }, 2).set("x-epoch", "4").expect(409);
+    expect(stale.headers["x-stale-epoch"]).toBe("5");
+    await request(app).get("/internal/data/k").set("x-epoch", "4").expect(409);
+    expect((await request(app).get("/internal/data/k").expect(200)).body).toEqual({ v: 1 });
+  });
+
+  it("remembers its epoch across a restart", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "storage-epoch-"));
+    try {
+      const first = createStorageApp("s0-a", 0, { dataFile: join(dir, "s0-a.json") });
+      await request(first.app).post("/internal/epoch").send({ epoch: 9 }).expect(200);
+      const restarted = createStorageApp("s0-a", 0, { dataFile: join(dir, "s0-a.json") });
+      expect(restarted.epoch()).toBe(9);
+      await put(restarted.app, "k", { v: 1 }, 1).set("x-epoch", "8").expect(409);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});

@@ -9,13 +9,13 @@ import {
   type EmergencyRequest,
   type Resource,
 } from "@emergency/shared";
-import { createRequestApp } from "../src/app";
+import { createTestApp } from "./helpers";
 import { processMatch } from "../../matching-service/src/worker";
 
 function setup() {
   const queued: string[] = [];
   const store = new MemoryStore();
-  const app = createRequestApp({ store, publishMatch: async (id) => void queued.push(id) });
+  const app = createTestApp({ store, publishMatch: async (id) => void queued.push(id) });
   return { app, store, queued };
 }
 type Ctx = ReturnType<typeof setup>;

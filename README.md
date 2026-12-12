@@ -8,9 +8,12 @@ A containerized system that matches emergency requests (water, food, medicine, t
 Browser ─► Web UI (TanStack Start, :3000)
               │ server functions
               ▼
+         Auth Service (:3008) ◄── sign-in ── Web server ── Bearer token ──┐
+                                                                         ▼
          Request Service (:3005) ──publish──► RabbitMQ ──consume──► Matching Service (:3007 health)
               │                                                          │
-              └──────────────────────► Coordinator (:3006) ◄─────────────┘
+              └──────────────────────► Coordinator ×3 (:3006) ◄──────────┘
+                                   Bully election: one leader, fenced by epoch
                                         hash(key) mod 3
                               ┌───────────┼───────────┐
                          Shard 0      Shard 1      Shard 2
@@ -20,9 +23,10 @@ Browser ─► Web UI (TanStack Start, :3000)
 | Component | Role |
 |---|---|
 | **Web UI** (3000) | Create requests, register resources, view and update both, trigger matching, see service/shard health. Its server functions call the Request Service, so the browser never talks to the backend directly. |
-| **Request Service** (3005) | Public REST API. Validates with Zod (locations, sizes, idempotency keys), stores via the coordinator, publishes match jobs to RabbitMQ. |
+| **Auth Service** (3008) | Accounts, sign-in, sessions and tokens (see *Accounts and access control*). Internal: only the web server calls it. |
+| **Request Service** (3005) | REST API behind a bearer token: every route checks who the caller is and what they may do. Validates with Zod (locations, sizes, idempotency keys), stores via the coordinator, publishes match jobs to RabbitMQ. |
 | **Matching Service** | Consumes match jobs, claims resources atomically, and periodically re-queues requests that are still `PENDING`. |
-| **Coordinator** (3006) | Routes every key to `hash(key) mod 3`, replicates each write to the shard's three nodes and needs a majority (2 of 3) to acknowledge it, serializes changes per key, offers compare-and-set, tracks heartbeats and reconciles recovered nodes. Internal: bound to localhost in Compose, ClusterIP-only in Kubernetes. Kubernetes runs two with leader election (one active). |
+| **Coordinator** (3006) | Routes every key to `hash(key) mod 3`, replicates each write to the shard's three nodes and needs a majority (2 of 3) to acknowledge it, serializes changes per key, offers compare-and-set, tracks heartbeats and reconciles recovered nodes. Internal: bound to localhost in Compose, ClusterIP-only in Kubernetes. Three run (Compose and Kubernetes) and elect one leader with the Bully algorithm; the others are hot standbys. |
 | **Storage nodes** | 3 shards × 3 nodes. Versioned key-value store with optional persistence: on disk (`DATA_DIR`) or in MongoDB (`MONGODB_URI`). |
 | **RabbitMQ** | Durable queue `match.requests`, delayed retry queue `match.retry`, dead-letter queue `match.requests.dlq`. |
 
@@ -52,7 +56,8 @@ If a resource that is serving a request is set to `AVAILABLE` or `UNAVAILABLE`, 
 
 - **No double assignment.** The coordinator versions every record. The matcher claims a resource with compare-and-set (`POST /internal/cas/:key`), so when requests race for one resource exactly one wins and the others move on. The claim stores the owning request id, so a matcher that crashes mid-assignment is completed (not leaked) by the next attempt.
 - **Quorum replication.** Every shard has three nodes. A write goes to all live nodes and is acknowledged only when 2 of 3 hold it. A read asks every live node, needs 2 of 3 to answer and returns the newest version, so it always sees the latest acknowledged write. One node down changes nothing for clients. Two down makes the shard refuse reads and writes (503) instead of answering from a single copy; nothing is lost, the data is on disk and the shard returns when a node does. A failed call or missing heartbeat marks a node `down`. A write is refused up front when fewer than 2 nodes are reachable, so it is not left behind on the one node that was.
-- **Coordinator failover.** Kubernetes runs two coordinators that compete for a `Lease` object. Only the holder is Ready, so the Service (and every heartbeat) goes to it. If it dies, the other takes the lease after at most 15 seconds, starts with every node marked `syncing` and reconciles them, exactly like a restart. A leader that cannot renew steps down after 9 seconds, before the lease can be taken, and a shutting-down leader hands the lease over immediately. Compose runs a single coordinator.
+- **Coordinator leader election (Bully algorithm).** Three coordinators run, each with a fixed priority (its position in `COORDINATOR_PEERS`); the highest one alive leads (`services/coordinator/src/bully.ts`). A coordinator that finds no leader sends `ELECTION` to every higher one; a higher one that is alive answers `OK` and runs its own election; one that hears no `OK` has won and announces `COORDINATOR` to all. The leader repeats that announcement every second, and a follower that hears nothing for 3.5 s starts a new election, so a crashed leader is replaced in about 3-4 seconds (measured locally: the first write after a SIGKILL of the leader succeeded after 3.4 s). A recovered higher coordinator "bullies" its way back. Only the leader serves `/internal/*`; followers answer `503` with `x-coordinator-role: follower`. The services and storage nodes are given every coordinator's URL (`COORDINATOR_URL` is a comma-separated list): the services try them in turn until they reach the leader, and the storage nodes heartbeat to all of them. A new leader starts with every storage node marked `syncing` and reconciles them, exactly like a restart. Election messages go over `/cluster/election` and `/cluster/coordinator`; `GET /cluster/status` and the coordinator's `/health` show who leads and the current epoch.
+- **Fencing tokens (epochs).** Bully alone can leave two coordinators believing they lead for a moment (a leader that was frozen or cut off does not know it was replaced). So every leader owns an *epoch*, claimed from the storage nodes when it wins (`services/coordinator/src/fencing.ts`): a node accepts a proposed epoch only if it is higher than any it has accepted before, and the claim needs a majority of all nine nodes, so no two leaders ever get the same epoch. Every call from the coordinator to a storage node carries `x-epoch`; a node refuses an older epoch with `409` and adopts a newer one (it saves its epoch to disk or MongoDB first). The first time the new leader touches a node, the old leader is locked out of it, and since every write needs a majority of a shard, it cannot complete a write at all; when it is refused it steps down at once. Each request keeps the epoch it was admitted under, so a request cannot read under one leadership and write under the next. Tested with a frozen (`SIGSTOP`) leader: on waking it was refused by the storage nodes, stepped down, and won again only under a new epoch.
 - **Safe retries (idempotency).** `POST /requests` and `POST /resources` accept an `Idempotency-Key` header (8-100 characters of letters, digits, `_`, `-`). The key decides the record's id and the record is created with a create-only write, so repeating a call with the same key never makes a second record: it returns the existing one with `200` and `idempotent-replay: true`. This covers a double click, a client that retries after a timeout, and a 503 whose write nevertheless reached some nodes. The UI sends a fresh key per submission, disables the button while sending, and reuses the key if it has to retry after an error. The same key with a different body is `409`.
 - **Pagination.** `GET /requests` and `GET /resources` return `{ items, nextCursor, total }`. Use `?limit=` (1-200, default 50) and pass `nextCursor` back as `?cursor=`. Requests are newest first, resources are ordered by id, and `GET /resources?type=water` lists one type. Cursors name the last record seen, so rows added between pages are never skipped or repeated. The UI shows 25 per page and polls only the page on screen.
 - **Input checks.** A location must be valid coordinates (`-90..90`, `-180..180`) or a zone name: starts with a letter, letters/digits/spaces and `. ' _ -`, at most 60 characters. `91, 10`, `123` or `!!!` are rejected with `400`. Optionally set `ZONES="Zone A,Zone B"` on the request service to accept only those zones (plus coordinates), which is the only way to refuse a plausible but unknown name like `asdf`. Bodies are capped at 100 KB (`413 request body too large (limit 100 KB)`); malformed JSON gets `400 malformed request body`.
@@ -61,31 +66,67 @@ If a resource that is serving a request is set to `AVAILABLE` or `UNAVAILABLE`, 
 - **Optional MongoDB Atlas persistence.** Set `MONGODB_URI` (and optionally `MONGODB_DB`, default `emergency`) and every storage node saves its entries to MongoDB instead of a file, one collection per shard (`shard_0`, `shard_1`, `shard_2`), with each node's copy told apart by a `nodeId` field. MongoDB takes priority over `DATA_DIR` when both are set, and without `MONGODB_URI` nothing changes. The nodes' `/health` shows `backend: "mongodb"`. In Compose, put `MONGODB_URI=...` in a `.env` file (never commit it). On Kubernetes run `kubectl -n emergency create secret generic mongodb-credentials --from-literal=uri='mongodb+srv://...'` before deploying; the secret is optional. Allow your machine's or cluster's IP in the Atlas network access list.
 - **Reliable messaging.** Publishes wait for broker confirms and reconnect after broker restarts. Failed jobs go to a delayed retry queue (5 attempts) then the dead-letter queue. If a publish fails, the request stays `PENDING` and the matcher's sweeper re-queues it, so nothing is stuck. Connecting and confirming are time-limited and heartbeats are on, so a broker outage never makes the API hang: it answers at once with `x-match-queued: false`. The sweeper only re-queues requests a free resource could actually serve, so unmatchable requests cost nothing.
 
+## Accounts and access control
+
+Three roles, enforced by the backend on every call (the UI hiding a button is only a convenience):
+
+| Role | May |
+|---|---|
+| **ADMIN** | List every request and resource, read system health, list users, activate or suspend accounts, cancel or change any request. Cannot create requests or resources (those belong to requesters and providers). |
+| **REQUESTER** | Create requests, list and read **their own** (`/requests/mine`), cancel their own. |
+| **RESOURCE_PROVIDER** | Register resources, list and change **their own**, read a request only while their resource is assigned to it, accept or decline that assignment, mark it completed. |
+
+Ownership is checked as well as the role: a requester cannot read or cancel another requester's request, a provider cannot change another provider's resource, and a record that predates accounts (no owner) is admin-only. All rules live in one file, `shared/src/auth/policy.ts`; routes only call it.
+
+- **Sign-up, email code and sign-in.** `POST /auth/register` (REQUESTER or RESOURCE_PROVIDER only; ADMIN is never self-service) takes name, role, email, **phone number** (international form, e.g. `+919876543210`) and password. It creates the account as `UNVERIFIED`, signs nobody in, and **emails a 6-digit code** through Brevo. `POST /auth/verify {email, code}` activates the account and signs the user in; `POST /auth/resend {email}` sends another code. `POST /auth/login` needs email, password **and the same phone number**, and refuses an unverified account. Then `POST /auth/refresh`, `POST /auth/logout`, `GET /auth/me`. Passwords are hashed with Argon2id (10-128 characters). Admins also get `GET /admin/users`, `GET /admin/users/:id`, `POST /admin/users` (creates an already-verified account) and `PUT /admin/users/:id/status` (`ACTIVE` / `SUSPENDED`; suspending ends all of the user's sessions).
+- **The code** is valid for 10 minutes and dies after 5 wrong tries; new codes are at least 60 seconds apart and at most 5 an hour; it can be used once. It is never stored, only an HMAC of it under `OTP_SECRET`, so reading the database does not reveal it. `/auth/resend` answers the same for every email, so it cannot be used to find out who is registered. If Brevo is down the account is still created and the user can ask again; the provider's error goes to the log, never to the user.
+- **The phone number** is checked at every sign-in. A wrong or missing number fails exactly like a wrong password (same message, same lockout counter), so it cannot be probed separately. It is *not* verified by SMS (the code goes to the email address): it is a second thing the user must know, and it is stored for contact. Accounts created before numbers were collected sign in without one; set `ADMIN_PHONE` to give the bootstrap admin theirs.
+- **Enabling real email (Brevo).** Create a Brevo account, add and verify a sender address (Senders & IP), and create an API key (SMTP & API). Then put these in `.env` and `docker compose up -d auth-service`:
+  ```
+  EMAIL_PROVIDER=brevo
+  BREVO_API_KEY=<your key>
+  BREVO_SENDER_EMAIL=<the verified sender>
+  BREVO_SENDER_NAME=Emergency Response      # optional
+  ```
+  Without them Compose runs with `EMAIL_PROVIDER=console`: **no email is sent**, and each code is printed in `docker compose logs auth-service` (the service logs a warning at start-up). On Kubernetes pass the same values when deploying: `BREVO_API_KEY=... BREVO_SENDER_EMAIL=... ./scripts/deploy-k8s.sh`. The key lives only in the environment or the `auth-secrets` Secret, never in git, and the service refuses to start with `EMAIL_PROVIDER=brevo` and no key. The emailed address is sent to Brevo, which is the point of the feature; nothing else about the user is.
+- **Tokens.** The access token is a JWT that lives 10 minutes, signed with Ed25519 (EdDSA); issuer, audience, expiry and algorithm are all verified. Only the auth service holds the private key: the request service has the public key and can verify tokens but never issue one. A token also stops working when its session is revoked (logout, suspension, detected theft), within 5 seconds.
+- **Refresh tokens** rotate on every use and only a hash is stored (in the same quorum store: `session:<user>:<id>`). Using an old refresh token again revokes the whole session, because it means the token leaked. Two refreshes racing each other (within 10 s) are told to retry instead. Sessions end after 7 days without use, and at most 30 days after sign-in.
+- **In the browser** nothing is stored in LocalStorage or IndexedDB, and script on the page can never read a token. The web server signs the user in and keeps the tokens in `HttpOnly`, `Secure` cookies (access: `SameSite=Lax`; refresh: `SameSite=Strict`), calls the backend on the user's behalf and renews an expired access token itself. TanStack Start also rejects cross-site server-function calls. Set `COOKIE_SECURE=false` only for plain-http development.
+- **Brute force.** After 5 wrong passwords an account is locked for 15 minutes (kept in the store, so it holds across replicas, and unknown emails are counted the same way, so it never reveals which accounts exist); a wrong password and an unknown email give the same answer in the same time. There is also a per-address limit (60 requests a minute) on the sign-in endpoints; set `TRUST_PROXY` to the number of proxies in front so it sees the real address.
+- **Idempotency keys belong to their owner:** the record id is derived from the key *and* the user, so one user can never address (or probe for) another user's record by reusing their key.
+- **Secrets.** Nothing is in git. Generate them once: `node scripts/gen-auth-secrets.mjs >> .env` (Compose reads `.env`); `scripts/deploy-k8s.sh` creates the Kubernetes Secret `auth-secrets` the first time. They hold the signing key pair, the key for the code hashes (`OTP_SECRET`) and the first administrator's email, phone (a placeholder: change `ADMIN_PHONE`) and random password, which the auth service creates once at start-up and never overwrites. The services refuse to start without their key.
+
 ## Run with Docker Compose
 
 ```bash
 npm install
+node scripts/gen-auth-secrets.mjs >> .env   # once: signing keys and the first admin (printed to .env, never committed)
 docker compose up --build          # set WEB_PORT=3100 if port 3000 is taken
 ```
 
-Open http://localhost:3000. Or use the API:
+Open http://localhost:3000 and sign in as the admin (`ADMIN_EMAIL` / `ADMIN_PASSWORD` from `.env`), or create a requester or provider account. Or use the API, which needs a token:
 
 ```bash
-curl -X POST localhost:3005/resources -H 'content-type: application/json' -d '{"type":"water","location":"Zone A"}'
-curl -X POST localhost:3005/requests  -H 'content-type: application/json' -d '{"type":"water","location":"Zone A","details":"flood"}'
-curl localhost:3005/requests           # list
-curl localhost:3005/system             # health of request service, RabbitMQ, coordinator and every storage node
+AUTH=localhost:3008
+curl -X POST $AUTH/auth/register -H 'content-type: application/json' -d '{"email":"pat@example.org","password":"a long password","name":"Pat","role":"RESOURCE_PROVIDER"}'
+TOKEN=$(curl -s -X POST $AUTH/auth/login -H 'content-type: application/json' -d '{"email":"pat@example.org","password":"a long password"}' | jq -r .accessToken)
+curl -X POST localhost:3005/resources -H "authorization: Bearer $TOKEN" -H 'content-type: application/json' -d '{"type":"water","location":"Zone A"}'
+# a requester account creates requests the same way (POST /requests); the admin reads everything:
+curl localhost:3005/requests -H "authorization: Bearer $ADMIN_TOKEN"   # list all (admin)
+curl localhost:3005/system   -H "authorization: Bearer $ADMIN_TOKEN"   # health of request service, RabbitMQ, coordinators and every storage node (admin)
 ```
 
-For debugging, Compose also publishes the Matching Service on `127.0.0.1:3007` and the storage nodes on `127.0.0.1:4001-4009` (s0-a, s0-b, s0-c, s1-a, … s2-c). They are bound to localhost because the storage nodes have no authentication.
+Compose runs three coordinators, published on `127.0.0.1:3006`, `3016` and `3026` (coordinator-1, -2, -3). `curl localhost:3026/cluster/status` shows who leads; `docker compose stop coordinator-3` kills the leader and coordinator-2 takes over within a few seconds; `docker compose start coordinator-3` and it bullies its way back with a new epoch. For debugging, Compose also publishes the Matching Service on `127.0.0.1:3007` and the storage nodes on `127.0.0.1:4001-4009` (s0-a, s0-b, s0-c, s1-a, … s2-c). They are bound to localhost because the storage nodes have no authentication.
 
-API: `POST/GET /requests`, `GET /requests/:id`, `PUT /requests/:id/status`, `POST/GET /resources`, `PUT /resources/:id/status`, `POST /match/:requestId`, `GET /health`, `GET /system`.
+API (all but `/health` need `Authorization: Bearer <token>`): `POST /requests` (requester), `GET /requests` (admin: all), `GET /requests/mine` (requester), `GET /requests/:id`, `PUT /requests/:id/status`, `POST /resources` (provider), `GET /resources` (admin: all, provider: own), `PUT /resources/:id/status`, `POST /assignments/:requestId/accept` and `/reject` (the provider whose resource was matched), `POST /match/:requestId` (owner or admin), `GET /health` (public), `GET /system` (admin).
+
+A request now also carries `severity` (`CRITICAL`/`HIGH`/`MEDIUM`/`LOW`, default `MEDIUM`), `quantity` (default 1) and optional `peopleAffected`; a resource has a `capacity`. They are stored today and used by the priority matching that comes next. When a provider **declines** an assignment, the request goes back to `PENDING`, that resource is never offered for it again, and another is looked for.
 
 ### Simulate shard failure and recovery
 
 ```bash
 docker kill $(docker compose ps -q storage-s0-a)   # the other two nodes keep serving reads and writes
-curl localhost:3005/system | jq '.coordinator.shards'
+curl localhost:3005/system -H "authorization: Bearer $ADMIN_TOKEN" | jq '.coordinator.shards'
 docker compose start storage-s0-a                 # it reconciles with its peers, then rejoins
 # Note: `docker kill` counts as a manual stop, so Docker will NOT restart it for you. A real crash is restarted automatically.
 docker compose logs coordinator | tail          # "reconciled ... node ... is up"
@@ -98,7 +139,7 @@ docker compose logs coordinator | tail          # "reconciled ... node ... is up
 minikube service web -n emergency    # open the UI
 ```
 
-Storage is three StatefulSets (one per shard, three pods each, each with a volume). RabbitMQ is a StatefulSet with a volume. The Request Service, Matching Service and Web are Deployments and scale with `kubectl scale`. The coordinator runs two pods with leader election (`k8s/21-coordinator-rbac.yaml` gives them access to one Lease). Non-secret settings live in a ConfigMap. The RabbitMQ credentials are a Secret that `scripts/deploy-k8s.sh` creates with a random password the first time it runs (and keeps afterwards), so no password is stored in git. Storage nodes prefer different machines (soft anti-affinity) and PodDisruptionBudgets stop a node drain from taking more than one node of a shard (or one coordinator) down.
+Storage is three StatefulSets (one per shard, three pods each, each with a volume). RabbitMQ is a StatefulSet with a volume. The Request Service, Matching Service and Web are Deployments and scale with `kubectl scale`. The coordinator is a StatefulSet of three pods (stable names `coordinator-0..2` through the headless Service `coordinator-peers`) that elect a leader with the Bully algorithm; it needs no access to the Kubernetes API. Non-secret settings live in a ConfigMap. The RabbitMQ credentials are a Secret that `scripts/deploy-k8s.sh` creates with a random password the first time it runs (and keeps afterwards), so no password is stored in git. Storage nodes prefer different machines (soft anti-affinity) and PodDisruptionBudgets stop a node drain from taking more than one node of a shard (or one coordinator) down.
 
 **Hardening and scaling.** Every container built here runs as the unprivileged `node` user (uid 1000) with all Linux capabilities dropped and privilege escalation off; Compose does the same (`cap_drop`, `no-new-privileges`) and RabbitMQ runs as uid 999. `k8s/80-network-policies.yaml` denies all ingress by default and opens only the real paths (the UI and API from outside; coordinator only from the services and storage nodes; storage only from the coordinator; RabbitMQ's AMQP port only from the two services, not its management port). NetworkPolicy needs a network plugin that enforces it, so `deploy-k8s.sh` starts minikube with Calico and warns if the cluster has none. `k8s/70-autoscaling.yaml` scales the request service (2-6), matching service (1-4) and web (1-4) on CPU through metrics-server, which the script enables.
 
@@ -124,7 +165,11 @@ See `docs/DEMO.md` for the demonstration script.
 
 ## Limitations
 
-- **One active coordinator.** Two run on Kubernetes, but only the lease holder works; the other is a standby, so there is no extra throughput. For up to 15 seconds after the leader dies the API returns 503. Per-key locking and node health live in the leader's memory, so ordering relies on there being exactly one leader: the lease and the 9 s step-down keep that true unless a pod is frozen for longer than the lease and clocks misbehave. The storage nodes' version check limits the damage but is not a consensus protocol. Compose runs a single coordinator.
+- **Accounts are basic.** Email is verified once, at sign-up; there is no password reset, no SMS verification of the phone number, and no code at later sign-ins (the phone number is a second thing to know, not a second factor). An account cannot change its own password yet, and sign-ups that are never verified are not cleaned up. An access token carries the role for up to 10 minutes; a revoked session is honoured within about 5 seconds (a short cache in front of the session check).
+- **The web UI is an interim.** It signs in and shows each role the panels it may use, but the three role dashboards, the public emergency feed, the offline-first PWA and the priority-based matching are not built yet. Severity, quantity and capacity are stored but not yet used for matching, and the matcher still assigns the nearest free resource first-come-first-served.
+- **Not run here:** the Docker Compose and Kubernetes paths (including the updated `scripts/e2e.mjs`) need Docker/minikube, which were not available when this was written. The services themselves were run together for real (see Tests).
+- **One active coordinator.** Three run, but only the elected leader works; the others are standbys, so there is no extra throughput. For about 3-4 seconds after the leader dies the API returns 503, and reads stay unavailable until the new leader has reconciled the storage nodes (a heartbeat or two). Per-key locking and node health live in the leader's memory; fencing epochs make sure a replaced leader cannot change data, but this is leader election plus fencing, not a replicated log (Raft/Paxos).
+- **Bully under a network split between coordinators.** If two coordinators can both reach the storage nodes but not each other, each elects itself, and they keep fencing each other off and re-electing until the link heals. Data stays safe (only one epoch is accepted at a time), but requests may see 503s during that time. Bully assumes reliable links between coordinators.
 - **Quorum is per shard, majority of three.** One node may be down; two make the shard unavailable. A write that fails halfway (a node believed up that fails mid-write) can still be stored on the one node that took it. The API answers 503 in that case, and an `Idempotency-Key` makes the retry safe, but a read can later return that value once the nodes are back.
 - **Idempotency is opt-in per call.** Without the header every call creates a new record, as before. Pagination is applied by the Request Service after it reads the list from the coordinator, so it saves the browser's bandwidth but each page request still reads all records from storage.
 - **Zone names are free text** unless `ZONES` is set: `asdf` is a well-formed zone name and is accepted by default.

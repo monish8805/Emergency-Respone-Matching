@@ -6,8 +6,10 @@ import { createHash } from "node:crypto";
 export const IDEMPOTENCY_KEY = /^[A-Za-z0-9_-]{8,100}$/;
 
 // A UUID-shaped id derived from the key: the same key always gives the same id.
-export function idFromIdempotencyKey(key: string): string {
-  const h = createHash("sha256").update(`idempotency:${key}`).digest("hex");
+// With accounts the key is scoped to its owner (pass the user id): otherwise user B could send
+// user A's key and learn, from a 409 or a replay, that A's record exists, or even read it.
+export function idFromIdempotencyKey(key: string, scope?: string): string {
+  const h = createHash("sha256").update(scope ? `idempotency:${scope}:${key}` : `idempotency:${key}`).digest("hex");
   return `${h.slice(0, 8)}-${h.slice(8, 12)}-${h.slice(12, 16)}-${h.slice(16, 20)}-${h.slice(20, 32)}`;
 }
 

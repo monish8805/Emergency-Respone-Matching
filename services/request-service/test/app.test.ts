@@ -1,12 +1,12 @@
 import { describe, expect, it } from "vitest";
 import request from "supertest";
 import { MemoryStore, StoreUnavailableError, requestKey, resourceKey, type Resource } from "@emergency/shared";
-import { createRequestApp } from "../src/app";
+import { createTestApp } from "./helpers";
 
 function setup(options: { publishFails?: boolean } = {}) {
   const queued: string[] = [];
   const store = new MemoryStore();
-  const app = createRequestApp({
+  const app = createTestApp({
     store,
     publishMatch: async (id) => {
       if (options.publishFails) throw new Error("rabbit down");
@@ -208,7 +208,7 @@ describe("request service", () => {
         if (fail) throw new StoreUnavailableError("503");
         return ok;
       };
-      const app = createRequestApp({ store: flaky, publishMatch: async () => {} });
+      const app = createTestApp({ store: flaky, publishMatch: async () => {} });
       const key = "retry-after-503-1";
       await request(app).post("/requests").set("Idempotency-Key", key).send(body).expect(503);
       fail = false;
@@ -281,7 +281,7 @@ describe("request service", () => {
     });
 
     it("with a zone list, refuses unknown zones but still accepts coordinates", async () => {
-      const app = createRequestApp({ store: new MemoryStore(), publishMatch: async () => {}, zones: ["Zone A", "Zone B"] });
+      const app = createTestApp({ store: new MemoryStore(), publishMatch: async () => {}, zones: ["Zone A", "Zone B"] });
       await request(app).post("/requests").send({ type: "water", location: "asdf" }).expect(400);
       await request(app).post("/requests").send({ type: "water", location: "zone a" }).expect(201);
       await request(app).post("/requests").send({ type: "water", location: "12.97, 77.59" }).expect(201);

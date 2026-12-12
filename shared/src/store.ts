@@ -19,6 +19,8 @@ export interface KeyValueStore {
   // (null means "must not exist yet"). Returns false when someone else changed it first.
   cas(key: string, expectedVersion: number | null, value: unknown): Promise<boolean>;
   list<T>(prefix: string): Promise<Array<ListEntry<T>>>;
+  // Removes a key (a tombstone in the real store). Resolves to false when it did not exist.
+  delete(key: string): Promise<boolean>;
 }
 
 export class UpdateConflictError extends Error {}
@@ -43,15 +45,40 @@ export async function updateRecord<T>(
 }
 
 // Talks to the coordinator over HTTP. Services never see storage nodes directly.
+//
+// Takes one URL or several (an array, or a comma-separated string), one per coordinator. Only the
+// elected leader serves /internal; the others answer 503 with x-coordinator-role: follower. The
+// store remembers which coordinator worked last and, when it is unreachable or turns out to be a
+// follower, tries the others in turn, so a new leader is found without any configuration change.
 export class CoordinatorStore implements KeyValueStore {
-  constructor(private readonly baseUrl: string) {}
+  private readonly urls: string[];
+  private current = 0;
+
+  constructor(baseUrl: string | string[]) {
+    this.urls = (Array.isArray(baseUrl) ? baseUrl : baseUrl.split(","))
+      .map((u) => u.trim().replace(/\/$/, ""))
+      .filter(Boolean);
+    if (this.urls.length === 0) throw new Error("CoordinatorStore needs at least one URL");
+  }
 
   private async send(path: string, init?: RequestInit): Promise<Response> {
-    try {
-      return await fetch(`${this.baseUrl}${path}`, { ...init, signal: AbortSignal.timeout(3000) });
-    } catch (err) {
-      throw new StoreUnavailableError(`coordinator unreachable: ${String(err)}`);
+    let lastError = "no coordinator answered";
+    for (let i = 0; i < this.urls.length; i++) {
+      const index = (this.current + i) % this.urls.length;
+      const url = this.urls[index];
+      try {
+        const res = await fetch(`${url}${path}`, { ...init, signal: AbortSignal.timeout(3000) });
+        if (res.status === 503 && res.headers.get("x-coordinator-role") === "follower") {
+          lastError = `${url} is not the leader`;
+          continue;
+        }
+        this.current = index;
+        return res;
+      } catch (err) {
+        lastError = `${url} unreachable: ${String(err)}`;
+      }
     }
+    throw new StoreUnavailableError(`no coordinator leader available (${lastError})`);
   }
 
   async getWithVersion<T>(key: string): Promise<VersionedValue<T> | undefined> {
@@ -85,17 +112,39 @@ export class CoordinatorStore implements KeyValueStore {
     return true;
   }
 
+  async delete(key: string): Promise<boolean> {
+    const res = await this.send(`/internal/data/${encodeURIComponent(key)}`, { method: "DELETE" });
+    if (res.status === 404) return false;
+    if (!res.ok) throw new StoreUnavailableError(`DELETE ${key} failed with ${res.status}`);
+    return true;
+  }
+
   async list<T>(prefix: string): Promise<Array<ListEntry<T>>> {
     const res = await this.send(`/internal/list?prefix=${encodeURIComponent(prefix)}`);
     if (!res.ok) throw new StoreUnavailableError(`LIST ${prefix} failed with ${res.status}`);
     return (await res.json()) as Array<ListEntry<T>>;
   }
 
-  // Cluster health as reported by the coordinator (used by the status page).
+  // Cluster health as reported by the coordinator (used by the status page). Followers answer
+  // /health too, but only the leader's view of the storage nodes is current, so look for it.
   async health(): Promise<unknown> {
-    const res = await this.send("/health");
-    if (!res.ok) throw new StoreUnavailableError(`health failed with ${res.status}`);
-    return res.json();
+    let fallback: unknown;
+    for (let i = 0; i < this.urls.length; i++) {
+      const index = (this.current + i) % this.urls.length;
+      try {
+        const res = await fetch(`${this.urls[index]}/health`, { signal: AbortSignal.timeout(3000) });
+        const body = (await res.json()) as { leader?: boolean };
+        if (body.leader !== false) {
+          this.current = index;
+          return body;
+        }
+        fallback ??= body;
+      } catch {
+        // try the next coordinator
+      }
+    }
+    if (fallback !== undefined) return fallback;
+    throw new StoreUnavailableError("no coordinator reachable for health");
   }
 }
 
@@ -122,6 +171,10 @@ export class MemoryStore implements KeyValueStore {
     if (current !== expectedVersion) return false;
     this.data.set(key, { value: structuredClone(value), version: ++this.counter });
     return true;
+  }
+
+  async delete(key: string): Promise<boolean> {
+    return this.data.delete(key);
   }
 
   async list<T>(prefix: string): Promise<Array<ListEntry<T>>> {

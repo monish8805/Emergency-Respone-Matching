@@ -1,4 +1,11 @@
-import { CoordinatorStore, MatchPublisher } from "@emergency/shared";
+import {
+  CoordinatorStore,
+  DEFAULT_TOKEN_SETTINGS,
+  MatchPublisher,
+  createSessionCheck,
+  createVerifier,
+  loadPublicKey,
+} from "@emergency/shared";
 import { createRequestApp } from "./app";
 
 const port = Number(process.env.PORT ?? 3005);
@@ -10,8 +17,26 @@ const rabbitUrl = process.env.RABBITMQ_URL ?? "amqp://localhost:5672";
 const store = new CoordinatorStore(coordinatorUrl);
 const publisher = new MatchPublisher(rabbitUrl);
 
+// Tokens are verified with the auth service's PUBLIC key only: this service cannot issue any.
+// There is no default: without the key it refuses to start rather than run open.
+const publicKeyEnv = process.env.JWT_PUBLIC_KEY;
+if (!publicKeyEnv) {
+  console.error("JWT_PUBLIC_KEY is required (generate keys with: node scripts/gen-auth-secrets.mjs)");
+  process.exit(1);
+}
+const verify = createVerifier({
+  publicKey: await loadPublicKey(publicKeyEnv),
+  settings: {
+    issuer: process.env.JWT_ISSUER ?? DEFAULT_TOKEN_SETTINGS.issuer,
+    audience: process.env.JWT_AUDIENCE ?? DEFAULT_TOKEN_SETTINGS.audience,
+  },
+  // A logged-out or suspended user's token stops working within 5 seconds (not only when it expires).
+  isActive: createSessionCheck(store, 5000),
+});
+
 const app = createRequestApp({
   store,
+  verify,
   publishMatch: (requestId) => publisher.publish({ requestId }),
   checkRabbit: () => publisher.check(),
   coordinatorHealth: () => store.health(),

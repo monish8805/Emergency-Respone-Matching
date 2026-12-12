@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { REQUEST_TYPES, REQUEST_STATUSES, RESOURCE_STATUSES } from "./types";
+import { REQUEST_TYPES, REQUEST_STATUSES, RESOURCE_STATUSES, SEVERITIES } from "./types";
 import { parseCoordinates } from "./geo";
 
 // A location is valid coordinates ("12.97, 77.59") or a zone name made of letters, digits, spaces
@@ -33,6 +33,9 @@ export const createRequestSchema = z.object({
   type: z.enum(REQUEST_TYPES),
   location: locationSchema,
   details: z.string().max(2000).default(""),
+  severity: z.enum(SEVERITIES).default("MEDIUM"),
+  quantity: z.number().int().min(1).max(100_000).default(1),
+  peopleAffected: z.number().int().min(0).max(10_000_000).optional(),
 });
 
 export const requestStatusSchema = z.object({
@@ -43,6 +46,7 @@ export const registerResourceSchema = z.object({
   type: z.enum(REQUEST_TYPES),
   location: locationSchema,
   availability: z.boolean().default(true),
+  capacity: z.number().int().min(1).max(100_000).default(1),
 });
 
 export const resourceStatusSchema = z.object({

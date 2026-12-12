@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
-import { createFileRoute } from "@tanstack/react-router";
+import { createFileRoute, redirect, useNavigate } from "@tanstack/react-router";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   PAGE_SIZE,
@@ -20,8 +20,18 @@ import {
   type ResourceType,
   type SystemStatus,
 } from "../api";
+import { ROLE_LABEL, getSession, logout } from "../auth";
 
-export const Route = createFileRoute("/")({ component: Home });
+export const Route = createFileRoute("/")({
+  // Everything here needs a signed-in user. (The backend checks again on every call: this only
+  // decides where to send someone who is not signed in.)
+  beforeLoad: async () => {
+    const user = await getSession();
+    if (!user) throw redirect({ to: "/login" });
+    return { user };
+  },
+  component: Home,
+});
 
 const POLL_MS = 3000;
 
@@ -41,7 +51,17 @@ function useStickyError(query: { error: Error | null; isSuccess: boolean; dataUp
 }
 
 function Home() {
+  const { user } = Route.useRouteContext();
+  const navigate = useNavigate();
   const queryClient = useQueryClient();
+  const signOut = useMutation({
+    mutationFn: () => logout(),
+    onSuccess: () => navigate({ to: "/login", reloadDocument: true }),
+  });
+  // What each role can reach for now; the role dashboards replace this page.
+  const isAdmin = user.role === "ADMIN";
+  const canSeeRequests = user.role !== "RESOURCE_PROVIDER";
+  const canSeeResources = user.role !== "REQUESTER";
   const [notice, setNotice] = useState<string | null>(null);
 
   // No automatic retries: the poll already retries every few seconds, and retries would only keep
@@ -57,16 +77,19 @@ function Home() {
     queryFn: () => listRequests({ data: { cursor: requestCursor } }),
     refetchInterval: POLL_MS,
     retry: false,
+    enabled: canSeeRequests,
   });
   const resources = useQuery({
     queryKey: ["resources", resourceCursor ?? null],
     queryFn: () => listResources({ data: { cursor: resourceCursor } }),
     refetchInterval: POLL_MS,
     retry: false,
+    enabled: canSeeResources,
   });
   const requestsError = useStickyError(requests);
   const resourcesError = useStickyError(resources);
-  const system = useQuery({ queryKey: ["system"], queryFn: () => getSystem(), refetchInterval: POLL_MS, retry: false });
+  // Cluster internals are for administrators only (the backend refuses everyone else).
+  const system = useQuery({ queryKey: ["system"], queryFn: () => getSystem(), refetchInterval: POLL_MS, retry: false, enabled: isAdmin });
 
   // Every mutation refreshes both lists, since matching changes both.
   const options = <T,>(message?: string | ((result: T) => string | null)) => ({
@@ -110,16 +133,25 @@ function Home() {
 
   return (
     <main>
-      <h1>Emergency Response Matching</h1>
-      <HealthPanel status={system.data} error={system.error?.message} loading={system.isPending} />
+      <header className="topbar">
+        <h1>Emergency Response Matching</h1>
+        <span className="who">
+          {user.name} · {ROLE_LABEL[user.role]}
+          <button type="button" className="link" onClick={() => signOut.mutate()} disabled={signOut.isPending}>
+            Sign out
+          </button>
+        </span>
+      </header>
+      {isAdmin && <HealthPanel status={system.data} error={system.error?.message} loading={system.isPending} />}
       {error && <div className="banner error">{error.message}</div>}
       {notice && !error && <div className="banner ok">{notice}</div>}
 
       <div className="grid">
-        <RequestForm onSubmit={(d) => submitRequest.mutateAsync({ data: d })} />
-        <ResourceForm onSubmit={(d) => submitResource.mutateAsync({ data: d })} />
+        {user.role === "REQUESTER" && <RequestForm onSubmit={(d) => submitRequest.mutateAsync({ data: d })} />}
+        {user.role === "RESOURCE_PROVIDER" && <ResourceForm onSubmit={(d) => submitResource.mutateAsync({ data: d })} />}
       </div>
 
+      {canSeeRequests && (
       <section>
         <h2>Requests{requests.data ? ` (${requests.data.total})` : ""}</h2>
         <table>
@@ -181,7 +213,9 @@ function Home() {
           onNext={() => requests.data?.nextCursor && setRequestTrail((t) => [...t, requests.data!.nextCursor!])}
         />
       </section>
+      )}
 
+      {canSeeResources && (
       <section>
         <h2>Resources{resources.data ? ` (${resources.data.total})` : ""}</h2>
         <table>
@@ -231,6 +265,7 @@ function Home() {
           onNext={() => resources.data?.nextCursor && setResourceTrail((t) => [...t, resources.data!.nextCursor!])}
         />
       </section>
+      )}
     </main>
   );
 }

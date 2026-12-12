@@ -1,6 +1,9 @@
 export const REQUEST_TYPES = ["water", "food", "medicine", "transportation", "shelter"] as const;
 export type RequestType = (typeof REQUEST_TYPES)[number];
 
+export const SEVERITIES = ["CRITICAL", "HIGH", "MEDIUM", "LOW"] as const;
+export type Severity = (typeof SEVERITIES)[number];
+
 export const REQUEST_STATUSES = ["PENDING", "ASSIGNED", "IN_PROGRESS", "COMPLETED", "CANCELLED"] as const;
 export type RequestStatus = (typeof REQUEST_STATUSES)[number];
 
@@ -17,6 +20,15 @@ export interface EmergencyRequest {
   // Distance to the assigned resource, when both locations were coordinates.
   distanceKm?: number | null;
   createdAt: string;
+  // The fields below were added with accounts and priority matching. Records written before then
+  // do not have them, so every reader treats a missing value as the default noted here.
+  // Who created the request (REQUESTER user id). Missing: only an ADMIN can modify it.
+  ownerId?: string | null;
+  severity?: Severity; // missing = MEDIUM
+  quantity?: number; // units needed, missing = 1
+  peopleAffected?: number | null;
+  // Resources a provider turned down for this request; the matcher never offers them again.
+  declinedResourceIds?: string[];
 }
 
 export interface Resource {
@@ -27,6 +39,11 @@ export interface Resource {
   status: ResourceStatus;
   // Set while the resource is claimed, so a half-finished assignment can be completed or undone.
   assignedRequestId?: string | null;
+  // The RESOURCE_PROVIDER user who registered it. Missing: only an ADMIN can modify it.
+  providerId?: string | null;
+  // Units this resource can supply (missing = 1) and how many are still free.
+  capacity?: number;
+  available?: number;
 }
 
 export interface NodeConfig {

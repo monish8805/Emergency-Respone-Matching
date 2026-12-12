@@ -1,28 +1,30 @@
 apiVersion: apps/v1
-kind: Deployment
+kind: StatefulSet
 metadata:
   name: coordinator
   namespace: emergency
 spec:
-  # Two coordinators, one active. They compete for a Lease (see 21-coordinator-rbac.yaml); only the
-  # holder is "ready", so the Service sends all traffic to it, and the other takes over within about
-  # 15 seconds if the leader dies. Two leaders at once is prevented by the lease, not by Recreate.
-  replicas: 2
-  strategy:
-    type: RollingUpdate
-    rollingUpdate: {maxUnavailable: 1, maxSurge: 1}
+  # Three coordinators elect one leader among themselves with the Bully algorithm: the highest one
+  # alive in COORDINATOR_PEERS wins (coordinator-2, then coordinator-1, then coordinator-0). The
+  # services and storage nodes are given every pod's address and find the leader themselves (followers
+  # answer 503 with x-coordinator-role: follower). A replaced leader is fenced off by epoch numbers
+  # the storage nodes enforce. See services/coordinator/src/bully.ts and fencing.ts.
+  # A StatefulSet gives each pod a stable name and DNS entry, which the election needs.
+  serviceName: coordinator-peers
+  replicas: 3
+  # Start all three together: the election, not the pod order, decides who leads.
+  podManagementPolicy: Parallel
   selector:
     matchLabels: {app: coordinator}
   template:
     metadata:
       labels: {app: coordinator}
     spec:
-      serviceAccountName: coordinator
+      automountServiceAccountToken: false   # the election no longer uses the Kubernetes API
       securityContext:
         runAsNonRoot: true
         runAsUser: 1000
         runAsGroup: 1000
-        fsGroup: 1000          # so the volume of a storage node is writable by the non-root user
         seccompProfile: {type: RuntimeDefault}
       containers:
         - name: coordinator
@@ -30,21 +32,20 @@ spec:
           imagePullPolicy: Never
           env:
             - {name: PORT, value: "3006"}
-            - {name: LEADER_ELECTION, value: kubernetes}
-            - {name: LEASE_NAME, value: coordinator}
-            - {name: LEASE_SECONDS, value: "15"}
-            - name: POD_NAME
+            - name: COORDINATOR_ID
               valueFrom: {fieldRef: {fieldPath: metadata.name}}
-            - name: POD_NAMESPACE
-              valueFrom: {fieldRef: {fieldPath: metadata.namespace}}
-            # Trust the cluster CA so the Lease API (https) can be called.
-            - {name: NODE_EXTRA_CA_CERTS, value: /var/run/secrets/kubernetes.io/serviceaccount/ca.crt}
+            # Lowest priority first.
+            - name: COORDINATOR_PEERS
+              value: '[{"id":"coordinator-0","url":"http://coordinator-0.coordinator-peers:3006"},{"id":"coordinator-1","url":"http://coordinator-1.coordinator-peers:3006"},{"id":"coordinator-2","url":"http://coordinator-2.coordinator-peers:3006"}]'
           envFrom:
             - configMapRef: {name: app-config}
           ports:
             - {containerPort: 3006}
+          # Followers are ready too: they answer election messages and redirect clients. (Gating
+          # readiness on leadership would stall the StatefulSet's rolling updates and the
+          # PodDisruptionBudget, which both wait for pods to become ready.) /ready reports leadership.
           readinessProbe:
-            httpGet: {path: /ready, port: 3006}   # 200 only on the leader
+            httpGet: {path: /health, port: 3006}
             periodSeconds: 3
             failureThreshold: 3
           livenessProbe:
@@ -59,7 +60,24 @@ spec:
             requests: {cpu: 50m, memory: 96Mi}
             limits: {memory: 256Mi}
 ---
+# Headless Service: a DNS name per pod (coordinator-0.coordinator-peers, ...) for election messages
+# and for clients that try each coordinator. Names are published even before a pod is ready, so a
+# starting coordinator can take part in the election straight away.
+apiVersion: v1
+kind: Service
+metadata:
+  name: coordinator-peers
+  namespace: emergency
+spec:
+  clusterIP: None
+  publishNotReadyAddresses: true
+  selector: {app: coordinator}
+  ports:
+    - {port: 3006, targetPort: 3006}
+---
 # ClusterIP only: /internal/* is reachable from inside the cluster, never from outside.
+# Reaches any coordinator (handy for `kubectl port-forward svc/coordinator`); clients use the
+# per-pod names in COORDINATOR_URL to find the leader.
 apiVersion: v1
 kind: Service
 metadata:

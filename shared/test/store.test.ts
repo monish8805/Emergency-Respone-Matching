@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { MemoryStore, UpdateConflictError, updateRecord } from "../src/store";
+import { CoordinatorStore, MemoryStore, StoreUnavailableError, UpdateConflictError, updateRecord } from "../src/store";
 
 describe("MemoryStore versions and compare-and-set", () => {
   it("only applies a CAS at the expected version", async () => {
@@ -48,5 +48,32 @@ describe("updateRecord", () => {
       },
     });
     await expect(updateRecord(hostile, "k", (x: object) => ({ ...x }), 3)).rejects.toThrow(UpdateConflictError);
+  });
+});
+
+describe("CoordinatorStore with several coordinators", () => {
+  it("skips unreachable coordinators and followers to find the leader", async () => {
+    const { createServer } = await import("node:http");
+    const follower = createServer((_req, res) => {
+      res.writeHead(503, { "x-coordinator-role": "follower", "content-type": "application/json" });
+      res.end('{"error":"not the leader"}');
+    });
+    const leader = createServer((_req, res) => {
+      res.writeHead(200, { "x-version": "4", "content-type": "application/json" });
+      res.end('{"ok":true}');
+    });
+    const port = (s: import("node:http").Server) =>
+      new Promise<number>((r) => s.listen(0, () => r((s.address() as import("node:net").AddressInfo).port)));
+    const [fp, lp] = [await port(follower), await port(leader)];
+    try {
+      const store = new CoordinatorStore(`http://127.0.0.1:1,http://127.0.0.1:${fp},http://127.0.0.1:${lp}`);
+      expect(await store.getWithVersion("k")).toEqual({ value: { ok: true }, version: 4 });
+
+      const onlyFollowers = new CoordinatorStore([`http://127.0.0.1:${fp}`]);
+      await expect(onlyFollowers.get("k")).rejects.toBeInstanceOf(StoreUnavailableError);
+    } finally {
+      follower.close();
+      leader.close();
+    }
   });
 });

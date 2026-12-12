@@ -3,7 +3,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-for svc in coordinator storage-node request-service matching-service; do
+for svc in coordinator storage-node request-service matching-service auth-service; do
   minikube image build -t "emergency/$svc:latest" -f "services/$svc/Dockerfile" .
 done
 minikube image build -t emergency/web:latest web

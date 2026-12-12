@@ -33,7 +33,12 @@ export async function processMatch(
 
   // A previous attempt may have claimed a resource and died before updating the request.
   const claimed = entries.find((e) => e.value.assignedRequestId === request.id && e.value.status === "ASSIGNED");
-  if (claimed) {
+  if (claimed && request.declinedResourceIds?.includes(claimed.value.id)) {
+    // The provider declined this resource but we crashed (or they did) before it was released.
+    await updateRecord<Resource>(store, resourceKey(claimed.value.id), (r) =>
+      r.assignedRequestId === request.id ? { ...r, status: "AVAILABLE", availability: true, assignedRequestId: null } : r,
+    );
+  } else if (claimed) {
     const fit = rankMatches({ ...request }, [{ ...claimed.value, status: "AVAILABLE", availability: true }], Infinity)[0];
     return finish(store, current.version, request, claimed.value, fit?.distanceKm ?? null);
   }

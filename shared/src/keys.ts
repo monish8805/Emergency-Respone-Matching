@@ -1,7 +1,22 @@
+import { createHash } from "node:crypto";
 import { REQUEST_TYPES, type RequestType } from "./types";
 
 export const REQUEST_PREFIX = "request:";
 export const RESOURCE_PREFIX = "resource:";
+
+export const USER_PREFIX = "user:";
+export const SESSION_PREFIX = "session:";
+
+export const userKey = (id: string) => `${USER_PREFIX}${id}`;
+// The pending one-time code of a user who is verifying their email.
+export const otpKey = (userId: string) => `otp:${userId}`;
+// Maps a (lower-cased) email to its user id. Created with a create-only write, which is what makes
+// an email unique. Only the hash is used in the key, so the address is not scattered over key names.
+export const emailIndexKey = (email: string) => `useremail:${createHash("sha256").update(email.trim().toLowerCase()).digest("hex")}`;
+// "session:<userId>:<sessionId>", so all of one user's sessions can be listed (and revoked) by prefix.
+export const sessionKey = (userId: string, sessionId: string) => `${SESSION_PREFIX}${userId}:${sessionId}`;
+export const sessionPrefix = (userId: string) => `${SESSION_PREFIX}${userId}:`;
+export const throttleKey = (email: string) => `throttle:${createHash("sha256").update(email.trim().toLowerCase()).digest("hex")}`;
 
 export const requestKey = (id: string) => `${REQUEST_PREFIX}${id}`;
 

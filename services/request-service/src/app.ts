@@ -1,6 +1,15 @@
 import express from "express";
 import { randomUUID } from "node:crypto";
 import {
+  AuthError,
+  assertCan,
+  authErrorHandler,
+  authenticate,
+  can,
+  canRespondToAssignment,
+  canSetRequestStatus,
+  principalOf,
+  type TokenVerifier,
   createRequestSchema,
   registerResourceSchema,
   requestKey,
@@ -34,6 +43,8 @@ import type { ZodError } from "zod";
 
 export interface RequestAppDeps {
   store: KeyValueStore;
+  // Verifies the access token of every call. There is no unauthenticated way in except / and /health.
+  verify: TokenVerifier;
   publishMatch: (requestId: string) => Promise<void>;
   // Optional probes used by GET /system. When absent the component is reported as "unknown".
   checkRabbit?: () => Promise<boolean>;
@@ -45,8 +56,9 @@ export interface RequestAppDeps {
 
 const BODY_LIMIT = "100kb";
 
-export function createRequestApp({ store, publishMatch, checkRabbit, coordinatorHealth, zones }: RequestAppDeps) {
+export function createRequestApp({ store, verify, publishMatch, checkRabbit, coordinatorHealth, zones }: RequestAppDeps) {
   const app = express();
+  app.disable("x-powered-by");
   app.use(express.json({ limit: BODY_LIMIT }));
 
   const invalid = (res: express.Response, error: ZodError) =>
@@ -87,8 +99,19 @@ export function createRequestApp({ store, publishMatch, checkRabbit, coordinator
   app.get("/", (_req, res) =>
     res.json({ service: "request-service", health: "/health", system: "/system", docs: "see README" }),
   );
+  // Liveness: the process is up. Does not depend on other services. Public, like "/".
+  app.get("/health", (_req, res) => res.json({ ok: true }));
+
+  // Everything below needs a valid access token. Each route then checks what THIS caller may do
+  // (shared/src/auth/policy.ts); nothing here compares roles or owners itself.
+  app.use(authenticate(verify));
+
+  // The resource assigned to a request, which decides what a provider may see or do with it.
+  const assignedResourceOf = (request: EmergencyRequest) =>
+    request.resourceId ? store.get<Resource>(resourceKey(request.resourceId)) : Promise.resolve(undefined);
 
   app.post("/requests", async (req, res) => {
+    const principal = assertCan(res, "request:create");
     const parsed = createRequestSchema.safeParse(req.body);
     if (!parsed.success) return invalid(res, parsed.error);
     if (unknownZone(parsed.data.location)) return rejectZone(res);
@@ -96,12 +119,16 @@ export function createRequestApp({ store, publishMatch, checkRabbit, coordinator
     if (key === null) return;
 
     const record: EmergencyRequest = {
-      // With an Idempotency-Key the id comes from the key, so a retry targets the same record.
-      id: key ? idFromIdempotencyKey(key) : randomUUID(),
+      // With an Idempotency-Key the id comes from the key (scoped to the caller, so one user's key
+      // can never address another user's record), so a retry targets the same record.
+      id: key ? idFromIdempotencyKey(key, principal.sub) : randomUUID(),
       ...parsed.data,
+      peopleAffected: parsed.data.peopleAffected ?? null,
       status: "PENDING",
       resourceId: null,
       createdAt: new Date().toISOString(),
+      ownerId: principal.sub,
+      declinedResourceIds: [],
     };
     // Create-only: succeeds only if the record does not exist yet.
     let replay = false;
@@ -111,7 +138,9 @@ export function createRequestApp({ store, publishMatch, checkRabbit, coordinator
         !existing ||
         existing.type !== record.type ||
         existing.location !== record.location ||
-        existing.details !== record.details
+        existing.details !== record.details ||
+        (existing.severity ?? "MEDIUM") !== record.severity ||
+        (existing.quantity ?? 1) !== record.quantity
       ) {
         return res.status(409).json({ error: "Idempotency-Key was already used for a different request" });
       }
@@ -133,7 +162,9 @@ export function createRequestApp({ store, publishMatch, checkRabbit, coordinator
     res.status(replay ? 200 : 201).json(record);
   });
 
+  // Every request in full: administrators only. Everyone else uses /requests/mine or the public feed.
   app.get("/requests", async (req, res) => {
+    assertCan(res, "request:list-all");
     const page = pageParams(req, res);
     if (!page) return;
     const entries = await store.list<EmergencyRequest>(REQUEST_PREFIX);
@@ -144,18 +175,48 @@ export function createRequestApp({ store, publishMatch, checkRabbit, coordinator
     res.json(paginate(requests, (r) => r.id, page.cursor, page.limit));
   });
 
+  // The caller's own requests, newest first.
+  app.get("/requests/mine", async (req, res) => {
+    const principal = assertCan(res, "request:list-own");
+    const page = pageParams(req, res);
+    if (!page) return;
+    const entries = await store.list<EmergencyRequest>(REQUEST_PREFIX);
+    const mine = entries
+      .map((e) => e.value)
+      .filter((r) => r.ownerId === principal.sub)
+      .sort((a, b) => b.createdAt.localeCompare(a.createdAt) || b.id.localeCompare(a.id));
+    res.json(paginate(mine, (r) => r.id, page.cursor, page.limit));
+  });
+
   app.get("/requests/:id", async (req, res) => {
     const record = await store.get<EmergencyRequest>(requestKey(req.params.id));
     if (!record) return res.status(404).json({ error: "request not found" });
+    const principal = principalOf(res);
+    const assignedResource = principal.role === "RESOURCE_PROVIDER" ? await assignedResourceOf(record) : undefined;
+    assertCan(res, "request:read", { request: record, assignedResource });
     res.json(record);
   });
 
   app.put("/requests/:id/status", async (req, res) => {
+    const principal = principalOf(res);
     const parsed = requestStatusSchema.safeParse(req.body);
     if (!parsed.success) return invalid(res, parsed.error);
+    const current = await store.get<EmergencyRequest>(requestKey(req.params.id));
+    if (!current) return res.status(404).json({ error: "request not found" });
+    const assigned = principal.role === "RESOURCE_PROVIDER" ? await assignedResourceOf(current) : undefined;
+    if (!canSetRequestStatus(principal, current, assigned, parsed.data.status)) {
+      throw new AuthError(403, "you are not allowed to do this", "forbidden");
+    }
+    if (principal.role === "RESOURCE_PROVIDER" && current.status === "ASSIGNED") {
+      return res.status(409).json({ error: "accept the assignment before completing it" });
+    }
     const updated = await updateRecord<EmergencyRequest>(store, requestKey(req.params.id), (r) => {
       if (r.status === parsed.data.status) return r;
-      // Checked against the exact record that is being replaced, so it cannot race with the matcher.
+      // Checked against the exact record that is being replaced, so it cannot race with the matcher
+      // (or with a reassignment): the permission above is re-validated against this same record.
+      if (!canSetRequestStatus(principal, r, assigned, parsed.data.status)) {
+        throw new AuthError(403, "you are not allowed to do this", "forbidden");
+      }
       if (!canTransition(r.status, parsed.data.status)) throw new InvalidTransitionError(r.status, parsed.data.status);
       return { ...r, status: parsed.data.status };
     });
@@ -173,6 +234,7 @@ export function createRequestApp({ store, publishMatch, checkRabbit, coordinator
   });
 
   app.post("/resources", async (req, res) => {
+    const principal = assertCan(res, "resource:register");
     const parsed = registerResourceSchema.safeParse(req.body);
     if (!parsed.success) return invalid(res, parsed.error);
     if (unknownZone(parsed.data.location)) return rejectZone(res);
@@ -180,11 +242,13 @@ export function createRequestApp({ store, publishMatch, checkRabbit, coordinator
     if (key === null) return;
     const { availability, ...rest } = parsed.data;
     const record: Resource = {
-      id: newResourceId(rest.type, key ? idFromIdempotencyKey(key) : randomUUID()),
+      id: newResourceId(rest.type, key ? idFromIdempotencyKey(key, principal.sub) : randomUUID()),
       ...rest,
       availability,
       status: availability ? "AVAILABLE" : "UNAVAILABLE",
       assignedRequestId: null,
+      providerId: principal.sub,
+      available: rest.capacity,
     };
     if (!(await store.cas(resourceKey(record.id), null, record))) {
       const existing = await store.get<Resource>(resourceKey(record.id));
@@ -196,7 +260,12 @@ export function createRequestApp({ store, publishMatch, checkRabbit, coordinator
     res.status(201).json(record);
   });
 
+  // Administrators see every resource; a provider sees only their own; requesters have no access.
   app.get("/resources", async (req, res) => {
+    const principal = principalOf(res);
+    if (!can(principal, "resource:list-all") && !can(principal, "resource:list-own")) {
+      throw new AuthError(403, "you are not allowed to do this", "forbidden");
+    }
     const page = pageParams(req, res);
     if (!page) return;
     // ?type=water lists only that type: the storage nodes filter by key prefix themselves.
@@ -205,7 +274,10 @@ export function createRequestApp({ store, publishMatch, checkRabbit, coordinator
       return res.status(400).json({ error: `type must be one of: ${REQUEST_TYPES.join(", ")}` });
     }
     const entries = await store.list<Resource>(type === undefined ? RESOURCE_PREFIX : resourcePrefix(type as (typeof REQUEST_TYPES)[number]));
-    const resources = entries.map((e) => e.value).sort((a, b) => a.id.localeCompare(b.id));
+    const resources = entries
+      .map((e) => e.value)
+      .filter((r) => can(principal, "resource:list-all") || r.providerId === principal.sub)
+      .sort((a, b) => a.id.localeCompare(b.id));
     res.json(paginate(resources, (r) => r.id, page.cursor, page.limit));
   });
 
@@ -214,6 +286,11 @@ export function createRequestApp({ store, publishMatch, checkRabbit, coordinator
     if (!parsed.success) return invalid(res, parsed.error);
     const current = await store.get<Resource>(resourceKey(req.params.id));
     if (!current) return res.status(404).json({ error: "resource not found" });
+    const principal = assertCan(res, "resource:update", { resource: current });
+    // Only the matcher marks a resource ASSIGNED; a provider can only offer or withdraw their own.
+    if (principal.role !== "ADMIN" && parsed.data.status === "ASSIGNED") {
+      return res.status(400).json({ error: "a resource becomes ASSIGNED only by matching" });
+    }
 
     // If this resource is serving a request and is now being made available again or taken out,
     // that request goes back to PENDING first. Otherwise the resource could be matched to someone
@@ -248,9 +325,76 @@ export function createRequestApp({ store, publishMatch, checkRabbit, coordinator
     res.json(releasedRequestId ? { ...updated, releasedRequestId } : updated);
   });
 
+  // A provider answers the match the system proposed (request ASSIGNED) for one of their resources.
+  // Accepting starts the work (IN_PROGRESS). Declining sends the request back to PENDING and the
+  // matcher never offers that resource for it again, then looks for another one.
+  async function loadAssignment(req: express.Request, res: express.Response, { alreadyAcceptedIsFine = false } = {}) {
+    const request = await store.get<EmergencyRequest>(requestKey(String(req.params.requestId)));
+    if (!request) return { error: res.status(404).json({ error: "request not found" }) };
+    const resource = await assignedResourceOf(request);
+    const principal = principalOf(res);
+    // Accepting twice (a double tap, an offline retry) is harmless: the second one just returns the request.
+    if (
+      alreadyAcceptedIsFine &&
+      request.status === "IN_PROGRESS" &&
+      resource &&
+      request.resourceId === resource.id &&
+      principal.role === "RESOURCE_PROVIDER" &&
+      resource.providerId === principal.sub
+    ) {
+      return { request, resource };
+    }
+    if (!canRespondToAssignment(principal, request, resource)) {
+      // Not theirs, or not awaiting an answer: say which, once they are known to be the provider.
+      if (resource && principal.role === "RESOURCE_PROVIDER" && resource.providerId === principal.sub && request.status !== "ASSIGNED") {
+        return { error: res.status(409).json({ error: "this request is not awaiting an answer", status: request.status }) };
+      }
+      throw new AuthError(403, "you are not allowed to do this", "forbidden");
+    }
+    return { request, resource: resource! };
+  }
+
+  app.post("/assignments/:requestId/accept", async (req, res) => {
+    const found = await loadAssignment(req, res, { alreadyAcceptedIsFine: true });
+    if (!found.request) return;
+    const { request, resource } = found;
+    const updated = await updateRecord<EmergencyRequest>(store, requestKey(request.id), (r) => {
+      if (r.status === "IN_PROGRESS" && r.resourceId === resource.id) return r; // already accepted
+      if (r.status !== "ASSIGNED" || r.resourceId !== resource.id) throw new InvalidTransitionError(r.status, "IN_PROGRESS");
+      return { ...r, status: "IN_PROGRESS" };
+    });
+    res.json(updated);
+  });
+
+  app.post("/assignments/:requestId/reject", async (req, res) => {
+    const found = await loadAssignment(req, res);
+    if (!found.request) return;
+    const { request, resource } = found;
+    // The request goes first, then the resource: if we crash in between, the matcher sees a resource
+    // still claimed for a request that declined it, and releases it (matching-service/src/worker.ts).
+    const updated = await updateRecord<EmergencyRequest>(store, requestKey(request.id), (r) => {
+      if (r.status !== "ASSIGNED" || r.resourceId !== resource.id) throw new InvalidTransitionError(r.status, "PENDING");
+      return {
+        ...r,
+        status: "PENDING",
+        resourceId: null,
+        distanceKm: null,
+        declinedResourceIds: [...new Set([...(r.declinedResourceIds ?? []), resource.id])],
+      };
+    });
+    await updateRecord<Resource>(store, resourceKey(resource.id), (r) =>
+      r.assignedRequestId === request.id ? { ...r, status: "AVAILABLE", availability: true, assignedRequestId: null } : r,
+    );
+    await publishMatch(request.id).catch((err) =>
+      console.error(`could not re-queue request ${request.id}, the sweeper will retry: ${String(err)}`),
+    );
+    res.json(updated);
+  });
+
   app.post("/match/:requestId", async (req, res) => {
     const record = await store.get<EmergencyRequest>(requestKey(req.params.requestId));
     if (!record) return res.status(404).json({ error: "request not found" });
+    assertCan(res, "request:match", { request: record });
     if (record.status !== "PENDING") {
       return res.status(409).json({ error: "request is not pending", status: record.status });
     }
@@ -263,11 +407,10 @@ export function createRequestApp({ store, publishMatch, checkRabbit, coordinator
     res.json({ requestId: record.id, queued: true });
   });
 
-  // Liveness: the process is up. Does not depend on other services.
-  app.get("/health", (_req, res) => res.json({ ok: true }));
-
-  // Overall picture for the UI: this service, RabbitMQ, and every storage node.
+  // Overall picture for the admin dashboard: this service, RabbitMQ, the coordinators and every
+  // storage node. Administrators only: it describes the internals of the cluster.
   app.get("/system", async (_req, res) => {
+    assertCan(res, "admin:system");
     const [rabbit, coordinator] = await Promise.all([
       checkRabbit ? checkRabbit().catch(() => false) : Promise.resolve(undefined),
       coordinatorHealth
@@ -284,6 +427,7 @@ export function createRequestApp({ store, publishMatch, checkRabbit, coordinator
     });
   });
 
+  app.use(authErrorHandler());
   app.use((err: unknown, _req: express.Request, res: express.Response, _next: express.NextFunction) => {
     if (err instanceof StoreUnavailableError) {
       console.error(String(err));

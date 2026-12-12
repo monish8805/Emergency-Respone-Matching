@@ -51,18 +51,21 @@ function describeError(data: unknown, status: number): string {
   return fields.length ? `${base} (${fields.join("; ")})` : base;
 }
 
-// Server functions run on the Start server, which calls the request service.
-// The browser never talks to the backend directly, so no CORS is needed.
+// Server functions run on the Start server, which calls the request service with the signed-in
+// user's access token (read from an HttpOnly cookie, see auth.server.ts). The browser never talks to
+// the backend directly and never holds a token, so no CORS is needed.
 async function call<T>(path: string, method = "GET", body?: unknown, extraHeaders?: Record<string, string>): Promise<T> {
-  const base = process.env.API_URL ?? "http://localhost:3005";
+  const { apiUrl, authedFetch, assertSameOrigin } = await import("./auth.server");
+  if (method !== "GET") assertSameOrigin();
   let res: Response;
   try {
-    res = await fetch(`${base}${path}`, {
+    res = await authedFetch(`${apiUrl()}${path}`, {
       method,
       headers: { ...(body !== undefined ? { "content-type": "application/json" } : {}), ...extraHeaders },
       body: body !== undefined ? JSON.stringify(body) : undefined,
     });
-  } catch {
+  } catch (err) {
+    if (err instanceof Error && err.name !== "TypeError") throw err; // "Not signed in" and similar
     throw new Error("Request service is unreachable");
   }
   const data = await res.json().catch(() => ({}));
@@ -93,17 +96,30 @@ export interface Page<T> {
   total: number;
 }
 
+const EMPTY_PAGE = { items: [], nextCursor: null, total: 0 } as const;
+
+// An administrator sees every request, a requester their own. (A provider's assignments and the
+// public feed arrive with the dashboards.) The backend enforces this too: the choice here only
+// avoids asking for something the caller may not have.
 export const listRequests = createServerFn({ method: "GET" })
   .validator((d: { cursor?: string }) => d)
-  .handler(({ data }) =>
-    call<Page<EmergencyRequest>>(`/requests?limit=${PAGE_SIZE}${data.cursor ? `&cursor=${encodeURIComponent(data.cursor)}` : ""}`),
-  );
+  .handler(async ({ data }): Promise<Page<EmergencyRequest>> => {
+    const { requireUser } = await import("./auth.server");
+    const user = await requireUser();
+    if (user.role === "RESOURCE_PROVIDER") return { ...EMPTY_PAGE, items: [] };
+    const base = user.role === "ADMIN" ? "/requests" : "/requests/mine";
+    return call<Page<EmergencyRequest>>(`${base}?limit=${PAGE_SIZE}${data.cursor ? `&cursor=${encodeURIComponent(data.cursor)}` : ""}`);
+  });
 
+// An administrator sees every resource, a provider their own.
 export const listResources = createServerFn({ method: "GET" })
   .validator((d: { cursor?: string }) => d)
-  .handler(({ data }) =>
-    call<Page<Resource>>(`/resources?limit=${PAGE_SIZE}${data.cursor ? `&cursor=${encodeURIComponent(data.cursor)}` : ""}`),
-  );
+  .handler(async ({ data }): Promise<Page<Resource>> => {
+    const { requireUser } = await import("./auth.server");
+    const user = await requireUser();
+    if (user.role === "REQUESTER") return { ...EMPTY_PAGE, items: [] };
+    return call<Page<Resource>>(`/resources?limit=${PAGE_SIZE}${data.cursor ? `&cursor=${encodeURIComponent(data.cursor)}` : ""}`);
+  });
 
 // The idempotency key is made once per submission by the form and sent again on every retry of the
 // same submission, so a double click or a retry after an error never creates a second record.

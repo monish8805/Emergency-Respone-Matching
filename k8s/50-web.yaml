@@ -24,6 +24,9 @@ spec:
           env:
             - {name: PORT, value: "3000"}
             - {name: API_URL, value: "http://request-service:3005"}
+            - {name: AUTH_URL, value: "http://auth-service:3008"}
+            # Cookies are Secure by default; "false" only for plain http (minikube NodePort without TLS).
+            - {name: COOKIE_SECURE, value: "false"}
           ports:
             - {containerPort: 3000}
           readinessProbe:

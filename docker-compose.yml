@@ -8,13 +8,39 @@ x-hardened: &hardened
   cap_drop: [ALL]
   security_opt: ["no-new-privileges:true"]
 
+# Three coordinators elect one leader with the Bully algorithm (the highest one alive wins:
+# coordinator-3, then coordinator-2, ...). Only the leader serves /internal; the services and storage
+# nodes are given all three URLs and find it themselves. The leader's fencing epoch stops a replaced
+# leader from writing. See services/coordinator/src/bully.ts and fencing.ts.
+x-coordinator: &coordinator
+  <<: [*service, *hardened]
+  build:
+    context: .
+    dockerfile: services/coordinator/Dockerfile
+  healthcheck:
+    # /health answers on followers too: "healthy" means the process is up, not that it leads.
+    test: ["CMD", "wget", "-qO-", "http://localhost:3006/health"]
+    interval: 3s
+    timeout: 2s
+    retries: 10
+
+x-coordinator-env: &coordinator-env
+  PORT: "3006"
+  HEARTBEAT_TIMEOUT_MS: "6000"
+  COORDINATOR_PEERS: '[{"id":"coordinator-1","url":"http://coordinator-1:3006"},{"id":"coordinator-2","url":"http://coordinator-2:3006"},{"id":"coordinator-3","url":"http://coordinator-3:3006"}]'
+  STORAGE_NODES: '[{"id":"s0-a","shard":0,"url":"http://storage-s0-a:4000"},{"id":"s0-b","shard":0,"url":"http://storage-s0-b:4000"},{"id":"s0-c","shard":0,"url":"http://storage-s0-c:4000"},{"id":"s1-a","shard":1,"url":"http://storage-s1-a:4000"},{"id":"s1-b","shard":1,"url":"http://storage-s1-b:4000"},{"id":"s1-c","shard":1,"url":"http://storage-s1-c:4000"},{"id":"s2-a","shard":2,"url":"http://storage-s2-a:4000"},{"id":"s2-b","shard":2,"url":"http://storage-s2-b:4000"},{"id":"s2-c","shard":2,"url":"http://storage-s2-c:4000"}]'
+
 x-storage: &storage
   <<: [*service, *hardened]
   build:
     context: .
     dockerfile: services/storage-node/Dockerfile
   depends_on:
-    coordinator:
+    coordinator-1:
+      condition: service_healthy
+    coordinator-2:
+      condition: service_healthy
+    coordinator-3:
       condition: service_healthy
   healthcheck:
     test: ["CMD", "wget", "-qO-", "http://localhost:4000/health"]
@@ -38,23 +64,32 @@ services:
       timeout: 10s
       retries: 20
 
-  coordinator:
-    <<: [*service, *hardened]
-    build:
-      context: .
-      dockerfile: services/coordinator/Dockerfile
+  coordinator-1:
+    <<: *coordinator
     environment:
-      PORT: "3006"
-      HEARTBEAT_TIMEOUT_MS: "6000"
-      STORAGE_NODES: '[{"id":"s0-a","shard":0,"url":"http://storage-s0-a:4000"},{"id":"s0-b","shard":0,"url":"http://storage-s0-b:4000"},{"id":"s0-c","shard":0,"url":"http://storage-s0-c:4000"},{"id":"s1-a","shard":1,"url":"http://storage-s1-a:4000"},{"id":"s1-b","shard":1,"url":"http://storage-s1-b:4000"},{"id":"s1-c","shard":1,"url":"http://storage-s1-c:4000"},{"id":"s2-a","shard":2,"url":"http://storage-s2-a:4000"},{"id":"s2-b","shard":2,"url":"http://storage-s2-b:4000"},{"id":"s2-c","shard":2,"url":"http://storage-s2-c:4000"}]'
+      <<: *coordinator-env
+      COORDINATOR_ID: coordinator-1
     ports:
       # Localhost only: /internal/* is for the services, never for the public network.
       - "127.0.0.1:3006:3006"
-    healthcheck:
-      test: ["CMD", "wget", "-qO-", "http://localhost:3006/health"]
-      interval: 3s
-      timeout: 2s
-      retries: 10
+
+  coordinator-2:
+    <<: *coordinator
+    environment:
+      <<: *coordinator-env
+      COORDINATOR_ID: coordinator-2
+    ports:
+      # Localhost only: /internal/* is for the services, never for the public network.
+      - "127.0.0.1:3016:3006"
+
+  coordinator-3:
+    <<: *coordinator
+    environment:
+      <<: *coordinator-env
+      COORDINATOR_ID: coordinator-3
+    ports:
+      # Localhost only: /internal/* is for the services, never for the public network.
+      - "127.0.0.1:3026:3006"
 
   storage-s0-a:
     <<: *storage
@@ -62,7 +97,7 @@ services:
       NODE_ID: s0-a
       SHARD: "0"
       PORT: "4000"
-      COORDINATOR_URL: "http://coordinator:3006"
+      COORDINATOR_URL: "http://coordinator-1:3006,http://coordinator-2:3006,http://coordinator-3:3006"
       DATA_DIR: /data
       MONGODB_URI: "${MONGODB_URI:-}"
       MONGODB_DB: "${MONGODB_DB:-emergency}"
@@ -78,7 +113,7 @@ services:
       NODE_ID: s0-b
       SHARD: "0"
       PORT: "4000"
-      COORDINATOR_URL: "http://coordinator:3006"
+      COORDINATOR_URL: "http://coordinator-1:3006,http://coordinator-2:3006,http://coordinator-3:3006"
       DATA_DIR: /data
       MONGODB_URI: "${MONGODB_URI:-}"
       MONGODB_DB: "${MONGODB_DB:-emergency}"
@@ -94,7 +129,7 @@ services:
       NODE_ID: s0-c
       SHARD: "0"
       PORT: "4000"
-      COORDINATOR_URL: "http://coordinator:3006"
+      COORDINATOR_URL: "http://coordinator-1:3006,http://coordinator-2:3006,http://coordinator-3:3006"
       DATA_DIR: /data
       MONGODB_URI: "${MONGODB_URI:-}"
       MONGODB_DB: "${MONGODB_DB:-emergency}"
@@ -110,7 +145,7 @@ services:
       NODE_ID: s1-a
       SHARD: "1"
       PORT: "4000"
-      COORDINATOR_URL: "http://coordinator:3006"
+      COORDINATOR_URL: "http://coordinator-1:3006,http://coordinator-2:3006,http://coordinator-3:3006"
       DATA_DIR: /data
       MONGODB_URI: "${MONGODB_URI:-}"
       MONGODB_DB: "${MONGODB_DB:-emergency}"
@@ -126,7 +161,7 @@ services:
       NODE_ID: s1-b
       SHARD: "1"
       PORT: "4000"
-      COORDINATOR_URL: "http://coordinator:3006"
+      COORDINATOR_URL: "http://coordinator-1:3006,http://coordinator-2:3006,http://coordinator-3:3006"
       DATA_DIR: /data
       MONGODB_URI: "${MONGODB_URI:-}"
       MONGODB_DB: "${MONGODB_DB:-emergency}"
@@ -142,7 +177,7 @@ services:
       NODE_ID: s1-c
       SHARD: "1"
       PORT: "4000"
-      COORDINATOR_URL: "http://coordinator:3006"
+      COORDINATOR_URL: "http://coordinator-1:3006,http://coordinator-2:3006,http://coordinator-3:3006"
       DATA_DIR: /data
       MONGODB_URI: "${MONGODB_URI:-}"
       MONGODB_DB: "${MONGODB_DB:-emergency}"
@@ -158,7 +193,7 @@ services:
       NODE_ID: s2-a
       SHARD: "2"
       PORT: "4000"
-      COORDINATOR_URL: "http://coordinator:3006"
+      COORDINATOR_URL: "http://coordinator-1:3006,http://coordinator-2:3006,http://coordinator-3:3006"
       DATA_DIR: /data
       MONGODB_URI: "${MONGODB_URI:-}"
       MONGODB_DB: "${MONGODB_DB:-emergency}"
@@ -174,7 +209,7 @@ services:
       NODE_ID: s2-b
       SHARD: "2"
       PORT: "4000"
-      COORDINATOR_URL: "http://coordinator:3006"
+      COORDINATOR_URL: "http://coordinator-1:3006,http://coordinator-2:3006,http://coordinator-3:3006"
       DATA_DIR: /data
       MONGODB_URI: "${MONGODB_URI:-}"
       MONGODB_DB: "${MONGODB_DB:-emergency}"
@@ -190,7 +225,7 @@ services:
       NODE_ID: s2-c
       SHARD: "2"
       PORT: "4000"
-      COORDINATOR_URL: "http://coordinator:3006"
+      COORDINATOR_URL: "http://coordinator-1:3006,http://coordinator-2:3006,http://coordinator-3:3006"
       DATA_DIR: /data
       MONGODB_URI: "${MONGODB_URI:-}"
       MONGODB_DB: "${MONGODB_DB:-emergency}"
@@ -200,6 +235,46 @@ services:
       # Localhost only, for debugging: host port 4009 is node s2-c's port 4000.
       - "127.0.0.1:4009:4000"
 
+  # Accounts and tokens. Generate its secrets once with: node scripts/gen-auth-secrets.mjs >> .env
+  # The browser never talks to it: the web server calls it. Published on localhost for the e2e script.
+  auth-service:
+    <<: [*service, *hardened]
+    build:
+      context: .
+      dockerfile: services/auth-service/Dockerfile
+    environment:
+      PORT: "3008"
+      COORDINATOR_URL: "http://coordinator-1:3006,http://coordinator-2:3006,http://coordinator-3:3006"
+      JWT_PRIVATE_KEY: "${JWT_PRIVATE_KEY:?run: node scripts/gen-auth-secrets.mjs >> .env}"
+      JWT_PUBLIC_KEY: "${JWT_PUBLIC_KEY:?run: node scripts/gen-auth-secrets.mjs >> .env}"
+      ADMIN_EMAIL: "${ADMIN_EMAIL:?run: node scripts/gen-auth-secrets.mjs >> .env}"
+      ADMIN_PASSWORD: "${ADMIN_PASSWORD:?run: node scripts/gen-auth-secrets.mjs >> .env}"
+      ADMIN_PHONE: "${ADMIN_PHONE:-}"
+      OTP_SECRET: "${OTP_SECRET:?run: node scripts/gen-auth-secrets.mjs >> .env}"
+      # How the sign-up code is delivered. "console" (the default here) only PRINTS the code in this
+      # container's log, for development. For real email set EMAIL_PROVIDER=brevo and the two values
+      # below in .env (the sender must be verified in your Brevo account).
+      EMAIL_PROVIDER: "${EMAIL_PROVIDER:-console}"
+      BREVO_API_KEY: "${BREVO_API_KEY:-}"
+      BREVO_SENDER_EMAIL: "${BREVO_SENDER_EMAIL:-}"
+      BREVO_SENDER_NAME: "${BREVO_SENDER_NAME:-Emergency Response}"
+      # One proxy (the web server) sits in front, so its X-Forwarded-For names the real client.
+      TRUST_PROXY: "1"
+    ports:
+      - "127.0.0.1:3008:3008"
+    depends_on:
+      coordinator-1:
+        condition: service_healthy
+      coordinator-2:
+        condition: service_healthy
+      coordinator-3:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://localhost:3008/health"]
+      interval: 3s
+      timeout: 2s
+      retries: 10
+
   request-service:
     <<: [*service, *hardened]
     build:
@@ -207,12 +282,18 @@ services:
       dockerfile: services/request-service/Dockerfile
     environment:
       PORT: "3005"
-      COORDINATOR_URL: "http://coordinator:3006"
+      # Verifies tokens with the PUBLIC key only: this service cannot issue any.
+      JWT_PUBLIC_KEY: "${JWT_PUBLIC_KEY:?run: node scripts/gen-auth-secrets.mjs >> .env}"
+      COORDINATOR_URL: "http://coordinator-1:3006,http://coordinator-2:3006,http://coordinator-3:3006"
       RABBITMQ_URL: "amqp://rabbitmq:5672"
     ports:
       - "3005:3005"
     depends_on:
-      coordinator:
+      coordinator-1:
+        condition: service_healthy
+      coordinator-2:
+        condition: service_healthy
+      coordinator-3:
         condition: service_healthy
       rabbitmq:
         condition: service_healthy
@@ -229,7 +310,7 @@ services:
       dockerfile: services/matching-service/Dockerfile
     environment:
       PORT: "3007"
-      COORDINATOR_URL: "http://coordinator:3006"
+      COORDINATOR_URL: "http://coordinator-1:3006,http://coordinator-2:3006,http://coordinator-3:3006"
       RABBITMQ_URL: "amqp://rabbitmq:5672"
       # Coordinates match within this distance; zone names match exactly.
       MATCH_RADIUS_KM: "${MATCH_RADIUS_KM:-5}"
@@ -237,7 +318,11 @@ services:
       # Localhost only, for debugging (health check).
       - "127.0.0.1:3007:3007"
     depends_on:
-      coordinator:
+      coordinator-1:
+        condition: service_healthy
+      coordinator-2:
+        condition: service_healthy
+      coordinator-3:
         condition: service_healthy
       rabbitmq:
         condition: service_healthy
@@ -253,11 +338,16 @@ services:
       context: web
     environment:
       API_URL: "http://request-service:3005"
+      AUTH_URL: "http://auth-service:3008"
+      # Cookies get the Secure flag unless this is "false" (plain http://localhost during development).
+      COOKIE_SECURE: "${COOKIE_SECURE:-false}"
     ports:
       # Set WEB_PORT if 3000 is already taken on your machine.
       - "${WEB_PORT:-3000}:3000"
     depends_on:
       request-service:
+        condition: service_healthy
+      auth-service:
         condition: service_healthy
     healthcheck:
       # The page is server-rendered, so a 200 means the Start server is really up.

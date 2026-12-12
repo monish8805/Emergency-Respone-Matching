@@ -5,7 +5,12 @@ import { connectMongo } from "./mongo";
 const nodeId = process.env.NODE_ID ?? "node-local";
 const shard = Number(process.env.SHARD ?? 0);
 const port = Number(process.env.PORT ?? 4000);
-const coordinatorUrl = process.env.COORDINATOR_URL ?? "http://localhost:3006";
+// One URL, or several separated by commas (one per coordinator). Heartbeats go to all of them;
+// only the elected leader acts on them, and every coordinator then knows the node is alive.
+const coordinatorUrls = (process.env.COORDINATOR_URL ?? "http://localhost:3006")
+  .split(",")
+  .map((u) => u.trim())
+  .filter(Boolean);
 const heartbeatMs = Number(process.env.HEARTBEAT_MS ?? 2000);
 // Optional: keep data on disk (mount a volume here) so a restart does not lose it.
 const dataDir = process.env.DATA_DIR;
@@ -21,6 +26,8 @@ if (mongoUri) {
   const mongo = await connectMongo(mongoUri, mongoDb, nodeId, shard);
   options.initial = mongo.initial;
   options.onWrite = mongo.onWrite;
+  options.initialEpoch = mongo.initialEpoch;
+  options.onEpoch = mongo.onEpoch;
   options.backend = "mongodb";
 } else if (dataDir) {
   options.dataFile = `${dataDir}/${nodeId}.json`;
@@ -34,15 +41,16 @@ app.listen(port, () =>
   ),
 );
 
-setInterval(async () => {
-  try {
-    await fetch(`${coordinatorUrl}/internal/nodes/heartbeat`, {
+setInterval(() => {
+  for (const url of coordinatorUrls) {
+    fetch(`${url}/internal/nodes/heartbeat`, {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ id: nodeId, bootId }),
       signal: AbortSignal.timeout(1000),
+    }).catch((err) => {
+      // With several coordinators one being down is normal; only log when there is a single one.
+      if (coordinatorUrls.length === 1) console.error(`heartbeat to ${url} failed: ${String(err)}`);
     });
-  } catch (err) {
-    console.error(`heartbeat to ${coordinatorUrl} failed: ${String(err)}`);
   }
 }, heartbeatMs);

@@ -5,8 +5,11 @@
 //   node scripts/e2e.mjs                         # minikube (MODE=k8s)
 //   node scripts/e2e.mjs shard                   # only tests whose name contains "shard"
 //
-// Env: MODE=compose|k8s, API_URL (skip the minikube tunnel), NS (k8s namespace, default "emergency").
+// Env: MODE=compose|k8s, API_URL (skip the minikube tunnel), AUTH_URL (the auth service),
+//      NS (k8s namespace, default "emergency"), E2E_ADMIN_EMAIL / E2E_ADMIN_PASSWORD (the admin account;
+//      by default read from .env in compose mode and from the auth-secrets Secret on kubernetes).
 import { execSync, spawn } from "node:child_process";
+import { readFileSync } from "node:fs";
 
 const MODE = process.env.MODE ?? "k8s";
 const NS = process.env.NS ?? "emergency";
@@ -96,8 +99,92 @@ function tunnel(service) {
 }
 
 let API;
+let AUTH;
 
-async function http(path, { method = "GET", body } = {}) {
+// kubectl port-forward for a service that is not exposed on a NodePort (the auth service is internal).
+function portForward(service, port, localPort) {
+  return new Promise((resolve, reject) => {
+    const child = spawn("kubectl", ["-n", NS, "port-forward", `svc/${service}`, `${localPort}:${port}`], { stdio: ["ignore", "pipe", "inherit"] });
+    children.push(child);
+    child.stdout.on("data", (d) => /Forwarding from/.test(String(d)) && resolve(`http://127.0.0.1:${localPort}`));
+    child.on("exit", () => reject(new Error(`port-forward to ${service} ended`)));
+  });
+}
+
+// ---------- accounts ----------
+// Every API call needs a signed-in user. The tests create one requester and one provider, and use
+// the administrator for everything else (listing, status changes, system health), mirroring who is
+// allowed to do what: requests are created by the requester, resources by the provider.
+
+const accounts = {}; // role -> { email, password, token, at }
+const TOKEN_MAX_AGE_MS = 8 * 60 * 1000; // access tokens last 10 minutes
+
+async function authCall(path, body) {
+  const res = await fetch(AUTH + path, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify(body),
+    signal: AbortSignal.timeout(20000),
+  });
+  return { status: res.status, body: await res.json().catch(() => ({})) };
+}
+
+function adminCredentials() {
+  if (process.env.E2E_ADMIN_EMAIL && process.env.E2E_ADMIN_PASSWORD) {
+    return { email: process.env.E2E_ADMIN_EMAIL, password: process.env.E2E_ADMIN_PASSWORD, phone: process.env.E2E_ADMIN_PHONE };
+  }
+  if (MODE === "compose") {
+    const env = Object.fromEntries(
+      readFileSync(".env", "utf8")
+        .split("\n")
+        .filter((l) => l.includes("=") && !l.trim().startsWith("#"))
+        .map((l) => [l.slice(0, l.indexOf("=")).trim(), l.slice(l.indexOf("=") + 1).trim()]),
+    );
+    return { email: env.ADMIN_EMAIL, password: env.ADMIN_PASSWORD, phone: env.ADMIN_PHONE };
+  }
+  const get = (key) => Buffer.from(k(`get secret auth-secrets -o jsonpath='{.data.${key}}'`).replace(/'/g, ""), "base64").toString();
+  return { email: get("ADMIN_EMAIL"), password: get("ADMIN_PASSWORD"), phone: get("ADMIN_PHONE") };
+}
+
+async function signIn(role) {
+  const acct = accounts[role];
+  const res = await authCall("/auth/login", { email: acct.email, password: acct.password, phone: acct.phone });
+  if (res.status !== 200) throw new Error(`sign-in as ${role} failed with ${res.status}: ${JSON.stringify(res.body)}`);
+  acct.token = res.body.accessToken;
+  acct.at = Date.now();
+}
+
+// The test accounts are created by the administrator, which makes them verified at once: ordinary
+// sign-up needs the code that is emailed to the address.
+async function setupAccounts() {
+  accounts.ADMIN = adminCredentials();
+  await signIn("ADMIN");
+  const password = `e2e-${run}-password`;
+  for (const role of ["REQUESTER", "RESOURCE_PROVIDER"]) {
+    const phone = role === "REQUESTER" ? "+15550100201" : "+15550100202";
+    accounts[role] = { email: `e2e-${role.toLowerCase()}-${run}@example.org`, password, phone };
+    const res = await fetch(`${AUTH}/admin/users`, {
+      method: "POST",
+      headers: { "content-type": "application/json", authorization: `Bearer ${accounts.ADMIN.token}` },
+      body: JSON.stringify({ ...accounts[role], name: `e2e ${role}`, role }),
+    });
+    if (res.status !== 201) throw new Error(`could not create the ${role} test account: ${res.status} ${await res.text()}`);
+  }
+  for (const role of ["REQUESTER", "RESOURCE_PROVIDER"]) await signIn(role);
+}
+
+async function tokenFor(role) {
+  if (Date.now() - accounts[role].at > TOKEN_MAX_AGE_MS) await signIn(role);
+  return accounts[role].token;
+}
+
+function actorFor(method, path) {
+  if (method === "POST" && path === "/requests") return "REQUESTER";
+  if (method === "POST" && path === "/resources") return "RESOURCE_PROVIDER";
+  return "ADMIN";
+}
+
+async function http(path, { method = "GET", body, as } = {}) {
   // Only reads are retried. Replaying a write after a timeout can create it twice (the server may
   // have stored it before the client gave up), which silently corrupts what a test is checking.
   const attempts = method === "GET" ? 4 : 1;
@@ -105,9 +192,10 @@ async function http(path, { method = "GET", body } = {}) {
   let lastErr;
   for (let i = 0; i < attempts; i++) {
     try {
+      const token = path === "/health" ? null : await tokenFor(as ?? actorFor(method, path.split("?")[0]));
       const res = await fetch(API + path, {
         method,
-        headers: body ? { "content-type": "application/json" } : undefined,
+        headers: { ...(body ? { "content-type": "application/json" } : {}), ...(token ? { authorization: `Bearer ${token}` } : {}) },
         body: body ? JSON.stringify(body) : undefined,
         signal: AbortSignal.timeout(timeoutMs),
       });
@@ -459,10 +547,11 @@ test("9b. quorum: with two of three nodes of a shard down, writes are refused in
   await waitAllNodesUp();
   // Retrying a refused create with a key stores it exactly once, whether or not the first try landed.
   const key = `e2e-retry-${run}`;
+  const requesterToken = await tokenFor("REQUESTER");
   const send = () =>
     fetch(`${API}/requests`, {
       method: "POST",
-      headers: { "content-type": "application/json", "idempotency-key": key },
+      headers: { "content-type": "application/json", "idempotency-key": key, authorization: `Bearer ${requesterToken}` },
       body: JSON.stringify({ type: "food", location: `retry-${run}`, details: "e2e" }),
     });
   const [x, y] = await Promise.all([send(), send()]);
@@ -539,8 +628,16 @@ test("11. scaling (kubernetes): scale services up, system stays available", asyn
 
 async function main() {
   API = process.env.API_URL ?? (MODE === "compose" ? "http://localhost:3005" : await tunnel("request-service"));
-  console.log(`mode: ${platform.name}\nAPI:  ${API}\n`);
+  AUTH = process.env.AUTH_URL ?? (MODE === "compose" ? "http://localhost:3008" : await portForward("auth-service", 3008, 38008));
+  console.log(`mode: ${platform.name}\nAPI:  ${API}\nAUTH: ${AUTH}\n`);
   await waitFor("request service healthy", async () => (await api("/health")).status === 200, 60000, 1000);
+  await waitFor("auth service healthy", async () => (await fetch(`${AUTH}/health`)).ok, 60000, 1000);
+  // The first administrator is created by the auth service at start-up, so it may take a moment.
+  await waitFor("admin account", async () => {
+    const { email, password, phone } = adminCredentials();
+    return (await authCall("/auth/login", { email, password, phone })).status === 200;
+  }, 90000, 2000);
+  await setupAccounts();
   await waitAllNodesUp();
 
   const selected = tests.filter((t) => !filter || t.name.toLowerCase().includes(filter));

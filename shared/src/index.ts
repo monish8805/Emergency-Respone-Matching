@@ -10,3 +10,4 @@ export * from "./rabbit";
 export * from "./idempotency";
 export * from "./http";
 export * from "./tombstone";
+export * from "./auth";

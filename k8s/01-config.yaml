@@ -7,7 +7,9 @@ metadata:
   name: app-config
   namespace: emergency
 data:
-  COORDINATOR_URL: "http://coordinator:3006"
+  # Every coordinator, so clients can find the elected leader themselves (shared/src/store.ts) and
+  # storage nodes can heartbeat to all of them. Highest priority first: it is the usual leader.
+  COORDINATOR_URL: "http://coordinator-2.coordinator-peers:3006,http://coordinator-1.coordinator-peers:3006,http://coordinator-0.coordinator-peers:3006"
   HEARTBEAT_TIMEOUT_MS: "6000"
   # Coordinates match within this distance; zone names match exactly.
   MATCH_RADIUS_KM: "5"

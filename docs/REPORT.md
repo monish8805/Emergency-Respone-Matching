@@ -20,7 +20,8 @@ Browser -> Web UI (TanStack Start, :3000)
               v
          Request Service (:3005) --publish--> RabbitMQ --consume--> Matching Service
               |                                                          |
-              +-----------------------> Coordinator (:3006) <------------+
+              +-----------------------> Coordinator x3 (:3006) <---------+
+                                    (Bully election, epoch fencing)
                                         hash(key) mod 3
                               +-----------+-----------+
                          Shard 0      Shard 1      Shard 2
@@ -32,7 +33,7 @@ Browser -> Web UI (TanStack Start, :3000)
 | Web UI | Create and manage requests and resources, trigger matching, view health. |
 | Request Service | Public REST API. Validates input with Zod, stores through the coordinator, publishes match jobs. |
 | Matching Service | Consumes match jobs, claims a resource atomically, and re-queues stuck `PENDING` requests. |
-| Coordinator | Routes each key to `hash(key) mod 3`. Replicates each write to the shard's 3 nodes and needs 2 acknowledgements. Serializes writes per key, tracks heartbeats and reconciles recovered nodes. Two pods with Lease-based leader election on Kubernetes. |
+| Coordinator | Routes each key to `hash(key) mod 3`. Replicates each write to the shard's 3 nodes and needs 2 acknowledgements. Serializes writes per key, tracks heartbeats and reconciles recovered nodes. Three instances elect one leader with the Bully algorithm; storage nodes fence off replaced leaders by epoch number. |
 | Storage nodes | 3 shards x 3 nodes. Versioned key-value store with on-disk persistence (`DATA_DIR`) and optional MongoDB persistence (`MONGODB_URI`). |
 | RabbitMQ | Durable queue `match.requests`, delayed retry queue `match.retry`, dead-letter queue `match.requests.dlq`. |
 
@@ -52,7 +53,7 @@ Each row is checked against the code or manifests.
 
 | Requirement | Status | Evidence |
 |---|---|---|
-| 1 coordinator | Met | `services/coordinator`. Two pods on Kubernetes, but only the Lease holder is active. |
+| 1 coordinator | Met | `services/coordinator`. Three instances (Compose and Kubernetes); one is elected leader with the Bully algorithm (`bully.ts`) and the others are standbys. |
 | 2-3 microservices | Met | Request Service and Matching Service. The coordinator, storage node and web UI are separate. |
 | 1 RabbitMQ instance | Met | `k8s/10-rabbitmq.yaml` is a StatefulSet with 1 replica. |
 | 3 storage shards | Met | `k8s/30-storage.yaml` has 3 StatefulSets. |
@@ -108,6 +109,7 @@ All six steps are implemented. The request is stored, published to RabbitMQ and 
 | Use a replica when data stays accessible | Met | Quorum reads return the newest version. |
 | Continue processing with enough replicas | Met | One node down changes nothing for clients. |
 | Synchronize on recovery | Met | `syncing` state plus per-key reconciliation under lock. Tested with a recovery test. |
+| Coordinator failure | Met (beyond the brief) | Bully leader election among three coordinators; a crashed leader is replaced in about 3-4 s. Fencing epochs, enforced by the storage nodes, stop a frozen or partitioned old leader from writing. Covered by 9 election tests and 4 fencing tests against real storage servers. |
 | Demonstrate by stopping and restarting a container or pod | Met, scripted | `docs/DEMO.md` steps 6-8 and the README's Docker and Kubernetes failure commands. |
 
 ### Docker and Kubernetes (brief, section 9)
@@ -115,9 +117,9 @@ All six steps are implemented. The request is stored, published to RabbitMQ and 
 | Requirement | Status | Evidence |
 |---|---|---|
 | Dockerfiles, images, containers, networking | Met | 5 Dockerfiles, `scripts/build-images.sh`, and Compose networking. |
-| Deployments | Met | Coordinator, request-service, matching-service and web. |
+| Deployments | Met | Request-service, matching-service and web. The coordinator and storage are StatefulSets (stable names for election and volumes). |
 | Services | Met | One per component. |
-| Pod replicas | Met | Request Service 2, coordinator 2, storage 3 per shard. |
+| Pod replicas | Met | Request Service 2, coordinator 3, storage 3 per shard. |
 | Service-to-service communication | Met | Via cluster DNS and ConfigMap URLs, restricted by NetworkPolicies. |
 | Microservice scaling | Met | `kubectl scale` and HPAs (request-service 2-6, matching 1-4, web 1-4). |
 | Pod failure and automatic recovery | Met | Deployments and StatefulSets recreate pods. Demo steps 9-10. |
@@ -153,7 +155,7 @@ Still open:
 - **No API authentication.** Anyone who can reach the request service can read and change everything. NetworkPolicies limit access inside the cluster. Add API keys or JWT.
 - **Basic data model.** There is no priority, quantity, name or contact. Matching is first-come, first-served and nearest-first. Add urgency and quantity, and priority-aware matching.
 - **No CI and no frontend tests.** Backend tests exist, but nothing runs on commit. Add a GitHub Actions workflow with lint, typecheck and tests.
-- **One active coordinator.** The standby adds no throughput, and the API returns 503 for up to 15 s after the leader dies. Per-key locks live in the leader's memory, so ordering relies on there being exactly one leader. The storage nodes' version check limits the damage, but this is not a consensus protocol.
+- **One active coordinator.** The two standbys add no throughput, and the API returns 503 for about 3-4 s after the leader dies. Per-key locks live in the leader's memory; fencing epochs guarantee that a replaced leader cannot change data, but there is no replicated log (Raft/Paxos). Bully assumes reliable links between coordinators: if they cannot reach each other but can reach storage, they keep fencing each other off (safe, but with 503s) until the link heals.
 - **Pagination happens after a full read.** The request service reads every record from storage, then slices. It saves bandwidth but not storage reads. The UI also polls every 3 s, with no push updates.
 - **Zone names are free text** unless `ZONES` is set, so `asdf` is accepted.
 - **A write that fails halfway** can remain on the one node that took it. The API answers 503 and an idempotency key makes the retry safe, but a later read can return that value.

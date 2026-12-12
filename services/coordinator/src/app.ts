@@ -1,4 +1,5 @@
 import express from "express";
+import { AsyncLocalStorage } from "node:async_hooks";
 import { httpErrorMessage, isTombstone, shardFor, TOMBSTONE, type NodeConfig } from "@emergency/shared";
 import type { NodeRegistry } from "./nodes";
 
@@ -7,21 +8,40 @@ type Entry = { value: unknown; version: number };
 export interface CoordinatorOptions {
   // With several coordinators only one (the leader) may handle data. Defaults to always true.
   isLeader?: () => boolean;
+  // The leader's fencing epoch, sent to storage nodes as x-epoch. Undefined: no fencing (single coordinator).
+  epoch?: () => number | undefined;
+  // A storage node refused a call because it has seen a newer epoch: this coordinator was replaced.
+  onStaleEpoch?: (newer: number) => void;
+  // Extra information for /health (the election state).
+  describe?: () => Record<string, unknown>;
 }
 
-export function createCoordinatorApp(registry: NodeRegistry, { isLeader = () => true }: CoordinatorOptions = {}) {
+export function createCoordinatorApp(
+  registry: NodeRegistry,
+  { isLeader = () => true, epoch = () => undefined, onStaleEpoch, describe }: CoordinatorOptions = {},
+) {
   const app = express();
   app.use(express.json({ limit: "1mb" }));
 
   // A coordinator that is not the leader answers nothing under /internal: its in-memory locks and
-  // node health would be a second, conflicting view. Kubernetes also keeps it out of the Service
-  // (the /ready probe fails), so callers normally never reach it.
+  // node health would be a second, conflicting view. It answers 503 with x-coordinator-role:
+  // follower, and clients given several coordinator URLs move on to the next one (shared/src/store.ts).
+  //
+  // The epoch is fixed when a request is admitted and used for every storage call that request
+  // makes (including background reconciliation a heartbeat starts). If this coordinator is fenced
+  // off and later re-elected with a new epoch while a request is still running, that request keeps
+  // the OLD epoch and is refused: it must not read under one leadership and write under the next,
+  // with another leader's writes in between.
+  const requestEpoch = new AsyncLocalStorage<{ epoch: number | undefined }>();
   app.use("/internal", (_req, res, next) => {
-    if (isLeader()) return next();
-    res.status(503).json({ error: "not the leader" });
+    if (isLeader()) return requestEpoch.run({ epoch: epoch() }, next);
+    res.set("x-coordinator-role", "follower").status(503).json({ error: "not the leader" });
   });
 
-  // Calls one storage node. Network errors mark the node down.
+
+  // Calls one storage node. Network errors mark the node down. Every call carries the leader's
+  // epoch; a node that has seen a newer one answers 409 + x-stale-epoch, which means another
+  // coordinator has been elected: we step down and report the call as failed.
   async function call(
     node: NodeConfig,
     method: string,
@@ -29,13 +49,25 @@ export function createCoordinatorApp(registry: NodeRegistry, { isLeader = () => 
     body?: unknown,
     headers?: Record<string, string>,
   ): Promise<Response | null> {
+    const admitted = requestEpoch.getStore();
+    const current = admitted ? admitted.epoch : epoch();
+    const allHeaders: Record<string, string> = { ...headers };
+    if (body !== undefined) allHeaders["content-type"] = "application/json";
+    if (current !== undefined) allHeaders["x-epoch"] = String(current);
     try {
-      return await fetch(`${node.url}${path}`, {
+      const res = await fetch(`${node.url}${path}`, {
         method,
-        headers: body !== undefined ? { "content-type": "application/json", ...headers } : headers,
+        headers: allHeaders,
         body: body !== undefined ? JSON.stringify(body) : undefined,
         signal: AbortSignal.timeout(2000),
       });
+      const stale = res.status === 409 ? res.headers.get("x-stale-epoch") : null;
+      if (stale !== null) {
+        console.warn(`node ${node.id} has epoch ${stale}, newer than ours (${current}): fenced off`);
+        onStaleEpoch?.(Number(stale));
+        return null;
+      }
+      return res;
     } catch (err) {
       console.error(`node ${node.id} unreachable (${method} ${path}): ${String(err)}`);
       registry.markDown(node.id);
@@ -337,7 +369,7 @@ export function createCoordinatorApp(registry: NodeRegistry, { isLeader = () => 
       total: nodes.filter((n) => n.shard === shard).length,
       quorum: registry.quorum(shard),
     }));
-    res.json({ ok: shards.every((s) => s.live >= s.quorum), leader: isLeader(), nodes, shards });
+    res.json({ ok: shards.every((s) => s.live >= s.quorum), leader: isLeader(), election: describe?.(), nodes, shards });
   });
 
   // Readiness: only the leader is ready, so the Kubernetes Service sends traffic (and the storage

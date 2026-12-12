@@ -1,0 +1,60 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: auth-service
+  namespace: emergency
+spec:
+  replicas: 2
+  selector:
+    matchLabels: {app: auth-service}
+  template:
+    metadata:
+      labels: {app: auth-service}
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        seccompProfile: {type: RuntimeDefault}
+      containers:
+        - name: auth-service
+          image: emergency/auth-service:latest
+          imagePullPolicy: Never
+          env:
+            - {name: PORT, value: "3008"}
+            - {name: TRUST_PROXY, value: "1"}   # the web server is the one proxy in front
+            - name: COORDINATOR_URL
+              valueFrom: {configMapKeyRef: {name: app-config, key: COORDINATOR_URL}}
+          # JWT_PRIVATE_KEY, JWT_PUBLIC_KEY, ADMIN_EMAIL, ADMIN_PASSWORD: the Secret that
+          # scripts/deploy-k8s.sh generates the first time it runs. Nothing is stored in git.
+          envFrom:
+            - secretRef: {name: auth-secrets}
+          ports:
+            - {containerPort: 3008}
+          readinessProbe:
+            httpGet: {path: /health, port: 3008}
+            periodSeconds: 3
+            failureThreshold: 3
+          livenessProbe:
+            httpGet: {path: /health, port: 3008}
+            initialDelaySeconds: 15
+            periodSeconds: 10
+            failureThreshold: 3
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities: {drop: [ALL]}
+          resources:
+            requests: {cpu: 100m, memory: 128Mi}
+            limits: {memory: 384Mi}   # Argon2id uses about 19 MiB per hash in flight
+---
+# ClusterIP only: browsers never reach it, the web server calls it.
+apiVersion: v1
+kind: Service
+metadata:
+  name: auth-service
+  namespace: emergency
+spec:
+  selector: {app: auth-service}
+  ports:
+    - {port: 3008, targetPort: 3008}

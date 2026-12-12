@@ -41,3 +41,10 @@ select.CANCELLED { background: #eee; }
 select:disabled { opacity: .75; cursor: not-allowed; }
 .pager { display: flex; align-items: center; justify-content: flex-end; gap: 12px; margin-top: 8px; }
 button:disabled { opacity: 0.55; cursor: not-allowed; }
+
+.topbar { display: flex; align-items: baseline; justify-content: space-between; flex-wrap: wrap; gap: 8px; }
+.who { color: #65676b; font-size: .9rem; display: inline-flex; align-items: center; gap: 12px; }
+button.link { padding: 0; font-weight: 600; color: #c62828; background: none; text-decoration: underline; }
+button.link:hover { background: none; color: #a82020; }
+.stack { max-width: 420px; }
+small { font-weight: 400; color: #65676b; }

@@ -35,6 +35,8 @@ export function rankMatches(
   const ranked: RankedMatch[] = [];
   for (const resource of resources) {
     if (!resource.availability || resource.status !== "AVAILABLE" || resource.type !== request.type) continue;
+    // A provider turned this resource down for this request: never offer it again.
+    if (request.declinedResourceIds?.includes(resource.id)) continue;
     const fit = locationFit(request.location, resource.location, radiusKm);
     if (fit) ranked.push({ resource, distanceKm: fit.distanceKm });
   }

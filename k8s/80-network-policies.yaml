@@ -35,7 +35,7 @@ spec:
   ingress:
     - ports: [{port: 3005}]
 ---
-# The coordinator's /internal API: only the services and the storage nodes.
+# The coordinator's API: the services and the storage nodes, plus the other coordinators (election).
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
@@ -49,8 +49,25 @@ spec:
     - from:
         - podSelector: {matchLabels: {app: request-service}}
         - podSelector: {matchLabels: {app: matching-service}}
+        - podSelector: {matchLabels: {app: auth-service}}
         - podSelector: {matchLabels: {app: storage}}
+        - podSelector: {matchLabels: {app: coordinator}}
       ports: [{port: 3006}]
+---
+# The auth service is internal: only the web server (which signs users in for the browser) calls it.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-auth-service-from-web
+  namespace: emergency
+spec:
+  podSelector:
+    matchLabels: {app: auth-service}
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector: {matchLabels: {app: web}}
+      ports: [{port: 3008}]
 ---
 # Storage nodes accept connections from the coordinator only.
 apiVersion: networking.k8s.io/v1
