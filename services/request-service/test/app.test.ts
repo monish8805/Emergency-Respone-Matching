@@ -130,7 +130,7 @@ describe("request service", () => {
       const res = await request(app).post("/resources").send({ type: "water", location: "A" }).expect(201);
       const req = await request(app).post("/requests").send({ type: "water", location: "A" }).expect(201);
       // What the matching service does:
-      await store.put(resourceKey(res.body.id), { ...res.body, status: "ASSIGNED", availability: false, assignedRequestId: req.body.id });
+      await store.put(resourceKey(res.body.id), { ...res.body, status: "ASSIGNED", availability: false, assignedRequestId: req.body.id, claims: { [req.body.id]: 1 } });
       await store.put(requestKey(req.body.id), { ...req.body, status: "ASSIGNED", resourceId: res.body.id });
 
       await request(app).put(`/requests/${req.body.id}/status`).send({ status: final }).expect(200);

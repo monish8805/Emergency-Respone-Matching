@@ -195,6 +195,18 @@ export class MatchPublisher {
     }
   }
 
+  // Messages waiting in each queue, and how many matchers are taking them.
+  async depths(): Promise<{ waiting: number; retry: number; dead: number; consumers: number }> {
+    if (this.recentlyFailed()) throw new Error("RabbitMQ unavailable (a recent attempt failed)");
+    const ch = await this.open();
+    const [main, retry, dead] = await within(
+      Promise.all([ch.checkQueue(MATCH_QUEUE), ch.checkQueue(RETRY_QUEUE), ch.checkQueue(DEAD_QUEUE)]),
+      this.timeouts.confirmTimeoutMs,
+      "reading queues",
+    );
+    return { waiting: main.messageCount, retry: retry.messageCount, dead: dead.messageCount, consumers: main.consumerCount };
+  }
+
   async close(): Promise<void> {
     this.reset();
   }
