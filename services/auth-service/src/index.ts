@@ -69,7 +69,7 @@ if (adminEmail && adminPassword) {
         return;
       } catch (err) {
         if (err instanceof Error && err.name === "ZodError") {
-          console.error(`ADMIN_EMAIL / ADMIN_PASSWORD are not valid (password needs 10+ characters): ${err.message}`);
+          console.error(`ADMIN_EMAIL / ADMIN_PASSWORD are not valid (password needs 6+ characters): ${err.message}`);
           return;
         }
         await new Promise((r) => setTimeout(r, 2000));

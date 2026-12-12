@@ -33,7 +33,7 @@ import { dummyHash, hashPassword, verifyPassword } from "./passwords";
 import { IpLimiter, LoginThrottle } from "./throttle";
 import { DEFAULT_OTP_SETTINGS, OtpService } from "./otp";
 import { MailerError, type Mailer } from "./mailer";
-import { normalizePhone, phoneSchema } from "./phone";
+import { phoneSchema } from "./phone";
 
 export interface AuthConfig {
   accessTtlSeconds: number;
@@ -93,9 +93,10 @@ const registerSchema = z.object({
   role: z.enum(SELF_SERVICE_ROLES),
   phone: phoneSchema,
 });
-// The phone number is optional in the schema only for accounts created before numbers were
-// collected; if the account has one, the sign-in must supply it (checked below).
-const loginSchema = z.object({ email: emailSchema, password: z.string().min(1).max(128), phone: z.string().max(32).optional() });
+const loginSchema = z.object({ email: emailSchema, password: z.string().min(1).max(128) });
+// The bootstrap administrator's password comes from the operator's environment and may be shorter
+// than what people signing up are allowed.
+const adminBootstrapPasswordSchema = z.string().min(6, "at least 6 characters").max(128, "at most 128 characters");
 const verifySchema = z.object({ email: emailSchema, code: z.string().regex(/^\d{6}$/, "the code is 6 digits") });
 const resendSchema = z.object({ email: emailSchema });
 const adminCreateSchema = z.object({
@@ -287,7 +288,7 @@ export function createAuthApp({ store, issueAccessToken, verify, mailer, otpSecr
   app.post("/auth/login", limitByIp, async (req, res) => {
     const parsed = loginSchema.safeParse(req.body);
     if (!parsed.success) return invalid(res, parsed.error);
-    const { email, password, phone } = parsed.data;
+    const { email, password } = parsed.data;
 
     const wait = await throttle.lockedFor(email);
     if (wait > 0) {
@@ -301,14 +302,9 @@ export function createAuthApp({ store, issueAccessToken, verify, mailer, otpSecr
     const user = index ? await store.get<UserRecord>(userKey(index.userId)) : undefined;
     // Always do one password verification, so a missing account costs the same as a wrong password.
     const correct = await verifyPassword(user?.passwordHash ?? (await dummyHash()), password);
-    // The phone number given at sign-up must be given again. An account without one (created before
-    // numbers were collected) signs in without. A wrong or missing number fails exactly like a wrong
-    // password, so it cannot be probed separately, and it counts toward the same lockout.
-    const typed = phone === undefined ? null : normalizePhone(phone);
-    const phoneOk = !user?.phone || (typed !== null && sameHash(typed, user.phone));
-    if (!user || !correct || !phoneOk) {
+    if (!user || !correct) {
       await throttle.recordFailure(email);
-      return res.status(401).json({ error: "invalid email, password or phone number" });
+      return res.status(401).json({ error: "invalid email or password" });
     }
     if (user.status === "UNVERIFIED") {
       // Only said once the credentials were right, so it does not reveal which emails exist.
@@ -486,7 +482,7 @@ export async function ensureAdmin(
   phone?: string,
 ): Promise<"created" | "exists"> {
   const normalized = emailSchema.parse(email);
-  passwordSchema.parse(password);
+  adminBootstrapPasswordSchema.parse(password);
   const adminPhone = phone ? phoneSchema.parse(phone) : undefined;
   const t = new Date(now()).toISOString();
   const user: UserRecord = {

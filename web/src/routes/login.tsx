@@ -36,7 +36,7 @@ function LoginPage() {
   const enter = () => navigate({ to: "/", reloadDocument: true });
 
   const signIn = useMutation({
-    mutationFn: () => login({ data: { email, password, phone } }),
+    mutationFn: () => login({ data: { email, password } }),
     onSuccess: (result) => {
       if (result.status === "ok") return enter();
       setInfo("Your email address is not confirmed yet. Enter the code we sent you, or ask for a new one.");
@@ -120,19 +120,21 @@ function LoginPage() {
                 Email
                 <input type="email" value={email} onChange={(e) => setEmail(e.target.value)} required autoComplete="email" />
               </label>
-              <label>
-                Phone number
-                <input
-                  type="tel"
-                  value={phone}
-                  onChange={(e) => setPhone(e.target.value)}
-                  required
-                  placeholder="+919876543210"
-                  autoComplete="tel"
-                  maxLength={32}
-                />
-                <small>With the country code. {mode === "login" ? "The number you registered with." : "You will need it every time you sign in."}</small>
-              </label>
+              {mode === "register" && (
+                <label>
+                  Phone number
+                  <input
+                    type="tel"
+                    value={phone}
+                    onChange={(e) => setPhone(e.target.value)}
+                    required
+                    placeholder="+919876543210"
+                    autoComplete="tel"
+                    maxLength={32}
+                  />
+                  <small>With the country code.</small>
+                </label>
+              )}
               <label>
                 Password
                 <input

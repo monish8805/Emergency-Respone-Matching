@@ -39,7 +39,7 @@ type Tokens = Parameters<(typeof import("./auth.server"))["setSessionCookies"]>[
 export type LoginResult = { status: "ok"; user: SessionUser } | { status: "verify"; email: string };
 
 export const login = createServerFn({ method: "POST" })
-  .validator((d: { email: string; password: string; phone: string }) => d)
+  .validator((d: { email: string; password: string }) => d)
   .handler(async ({ data }): Promise<LoginResult> => {
     const server = await import("./auth.server");
     server.assertSameOrigin();

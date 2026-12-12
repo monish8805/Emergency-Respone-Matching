@@ -496,36 +496,10 @@ describe("email verification (one-time code)", () => {
 });
 
 describe("phone number at sign-in", () => {
-  it("must be typed at every sign-in, in any common format", async () => {
+  it("is not asked for", async () => {
     const ctx = setup();
     await signedIn(ctx, "fay@example.org");
-    await login(ctx, "fay@example.org", PASSWORD, "+91 98765-43210").expect(200);
-    await login(ctx, "fay@example.org", PASSWORD, "+91 (98765) 43210").expect(200);
-  });
-
-  it("fails like a wrong password when the number is wrong or missing, and counts toward the lockout", async () => {
-    const ctx = setup({ maxFailures: 3 });
-    await signedIn(ctx, "gus@example.org");
-    const wrongPassword = await login(ctx, "gus@example.org", "wrong password!!").expect(401);
-    const wrongPhone = await login(ctx, "gus@example.org", PASSWORD, "+919876543211").expect(401);
-    const noPhone = await login(ctx, "gus@example.org", PASSWORD, null).expect(401);
-    expect(wrongPhone.body).toEqual(wrongPassword.body);
-    expect(noPhone.body).toEqual(wrongPassword.body);
-    await login(ctx, "gus@example.org").expect(429); // three failures locked it, even for the right details
-  });
-
-  it("is not requested from accounts that have no number (created before numbers were collected)", async () => {
-    const ctx = setup();
-    await ensureAdmin(ctx.store, "old@example.org", "old admin password");
-    await login(ctx, "old@example.org", "old admin password", null).expect(200);
-  });
-
-  it("is filled in for the bootstrap admin when ADMIN_PHONE is set later", async () => {
-    const ctx = setup();
-    await ensureAdmin(ctx.store, "boss@example.org", "boss password 123");
-    expect(await ensureAdmin(ctx.store, "boss@example.org", "boss password 123", Date.now, "+15550100200")).toBe("exists");
-    await login(ctx, "boss@example.org", "boss password 123", "+15550100200").expect(200);
-    await login(ctx, "boss@example.org", "boss password 123", "+15550100299").expect(401);
+    await login(ctx, "fay@example.org", PASSWORD, null).expect(200);
   });
 });
 
