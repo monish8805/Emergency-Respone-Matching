@@ -34,7 +34,7 @@ Browser ─► Web UI (TanStack Start, :3000)
 
 A location is either a **zone name** (`Zone A`) or **coordinates** (`12.97, 77.59`; `12.97,77.59` and `(12.97, 77.59)` also work).
 
-- Coordinates match resources of the same type **within `MATCH_RADIUS_KM`** (default 5 km). The nearest resource is chosen first, and the distance is shown in the UI.
+- Coordinates match resources of the same type **within a distance set by severity**: `LOW` 50 km, `MEDIUM` 100 km, `HIGH` 150 km, `CRITICAL` 200 km (setting `MATCH_RADIUS_KM` uses one distance for all). The nearest resource is chosen first, and the distance is shown in the UI.
 - A zone name matches only the same zone name (case-insensitive).
 - A zone name never matches coordinates, and the other way round.
 
@@ -121,7 +121,21 @@ Compose runs three coordinators, published on `127.0.0.1:3006`, `3016` and `3026
 
 API (all but `/health` need `Authorization: Bearer <token>`): `POST /requests` (requester), `GET /requests` (admin: all), `GET /requests/mine` (requester), `GET /requests/:id`, `PUT /requests/:id/status`, `POST /resources` (provider), `GET /resources` (admin: all, provider: own), `PUT /resources/:id/status`, `POST /assignments/:requestId/accept` and `/reject` (the provider whose resource was matched), `POST /match/:requestId` (owner or admin), `GET /health` (public), `GET /system` (admin).
 
-A request now also carries `severity` (`CRITICAL`/`HIGH`/`MEDIUM`/`LOW`, default `MEDIUM`), `quantity` (default 1) and optional `peopleAffected`; a resource has a `capacity`. They are stored today and used by the priority matching that comes next. When a provider **declines** an assignment, the request goes back to `PENDING`, that resource is never offered for it again, and another is looked for.
+A request now also carries `severity` (`CRITICAL`/`HIGH`/`MEDIUM`/`LOW`, default `MEDIUM`), `quantity` (default 1) and optional `peopleAffected`; a resource has a `capacity`. Matching uses them: see **Web app** below. When a provider **declines** an assignment, the request goes back to `PENDING`, that resource is never offered for it again, and another is looked for.
+
+`GET /matching` and `POST /matching/:requestId {resourceId}` (admin: assign a free resource of the same type by hand, from any area; page `/matching`), `GET /feed` (any signed-in user: type, severity, status, approximate area and time only; filters `type`, `severity`, `status`), `GET /assignments/mine` (provider) and `GET /stats` (everything for an admin, otherwise the caller's own) serve the dashboards.
+
+## Web app
+
+- **Emails.** A provider is emailed when a request is assigned to them, the requester when it is accepted (`APP_URL` sets the link; `@example`-style addresses are skipped).
+- **Live system** (`/system`, admin): the leader coordinator, every storage node, records per shard and the RabbitMQ queues, refreshed every 1.5 s (`GET /cluster`). Stop a container and watch it recover.
+- **Priority.** Waiting requests are served by severity plus waiting time (one point a minute; each severity level is worth an hour).
+- **Capacity.** A resource is shared until its units run out. If none can cover a request, it takes what the fullest one has free and the rest waits as a separate request (cancel each part separately). Completed, cancelled and declined requests give their units back.
+- **Contacts.** While a request is `ASSIGNED` or `IN_PROGRESS`, the requester and the provider see each other's name, phone and email.
+
+- **Dashboards.** `/requester` (follow and cancel requests; new ones are made on `/new-request`), `/provider` (manage resources; assignments are accepted, declined and completed on `/assignments`, new resources registered on `/new-resource`), `/admin` (health and statistics), `/all-requests`, `/all-resources`, `/users` (suspend or reactivate), `/matching` and `/feed` for everyone. `/` sends each role to its own page.
+- **Offline.** A change is first saved in IndexedDB, then sent to the web server's `POST /api/sync`. Without a connection it waits there and is sent when the app is open and the network is back (in order, with an idempotency key, so nothing is created twice). A refused change is shown until dismissed. A service worker keeps the pages and files, and the last loaded lists are kept in IndexedDB. Signing out erases all of it.
+- Service workers need `localhost` or HTTPS, so on a LAN address the app works but not offline. Sending happens only while the app is open (no Background Sync).
 
 ### Simulate shard failure and recovery
 
@@ -167,8 +181,8 @@ See `docs/DEMO.md` for the demonstration script.
 ## Limitations
 
 - **Accounts are basic.** Email is verified once, at sign-up; there is no SMS verification of the phone number, and no code at later sign-ins. An account cannot change its own password yet, and sign-ups that are never verified are not cleaned up. An access token carries the role for up to 10 minutes; a revoked session is honoured within about 5 seconds (a short cache in front of the session check).
-- **The web UI is an interim.** It signs in and shows each role the panels it may use, but the three role dashboards, the public emergency feed, the offline-first PWA and the priority-based matching are not built yet. Severity, quantity and capacity are stored but not yet used for matching, and the matcher still assigns the nearest free resource first-come-first-served.
-- **Not run here:** the Docker Compose and Kubernetes paths (including the updated `scripts/e2e.mjs`) need Docker/minikube, which were not available when this was written. The services themselves were run together for real (see Tests).
+- **Matching.** A request that one resource cannot cover is split into parts, each with its own resource. Units stay held until the request is completed, cancelled or declined; there is no timeout for an unanswered assignment.
+- **Not run for the latest changes:** Kubernetes and `scripts/e2e.mjs`.
 - **One active coordinator.** Three run, but only the elected leader works; the others are standbys, so there is no extra throughput. For about 3-4 seconds after the leader dies the API returns 503, and reads stay unavailable until the new leader has reconciled the storage nodes (a heartbeat or two). Per-key locking and node health live in the leader's memory; fencing epochs make sure a replaced leader cannot change data, but this is leader election plus fencing, not a replicated log (Raft/Paxos).
 - **Bully under a network split between coordinators.** If two coordinators can both reach the storage nodes but not each other, each elects itself, and they keep fencing each other off and re-electing until the link heals. Data stays safe (only one epoch is accepted at a time), but requests may see 503s during that time. Bully assumes reliable links between coordinators.
 - **Quorum is per shard, majority of three.** One node may be down; two make the shard unavailable. A write that fails halfway (a node believed up that fails mid-write) can still be stored on the one node that took it. The API answers 503 in that case, and an `Idempotency-Key` makes the retry safe, but a read can later return that value once the nodes are back.

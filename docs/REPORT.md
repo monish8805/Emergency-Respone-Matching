@@ -43,7 +43,7 @@ Browser -> Web UI (TanStack Start, :3000)
 - **No double assignment**: records are versioned, and the matcher claims a resource with compare-and-set. When requests race for one resource, exactly one wins.
 - **Recovery**: a returning node is `syncing`. It receives writes but serves no reads until reconciled, and the higher version wins in both directions, so a stale copy never overwrites a newer write.
 - **Reliability**: idempotency keys on create calls, publisher confirms, a retry queue with 5 attempts then a dead-letter queue, and a sweeper that re-queues requests whose publish failed.
-- **Matching**: same type, then the nearest resource within `MATCH_RADIUS_KM` (haversine, default 5 km) for coordinates, or an exact zone-name match.
+- **Matching**: same type, then the nearest resource within a haversine distance set by severity (50, 100, 150 or 200 km; `MATCH_RADIUS_KM` overrides) for coordinates, or an exact zone-name match.
 
 ## 3. Requirement compliance
 
@@ -144,7 +144,7 @@ All six steps are implemented. The request is stored, published to RabbitMQ and 
 
 ## 4. Results
 
-- 190 automated tests pass and the typecheck is clean.
+- 295 automated tests pass (6 skipped) and the typecheck is clean.
 - All 7 client endpoints and all 5 example internal endpoints are implemented.
 - Every item in the required demonstration has a script or an automated check.
 - Beyond the brief: optional MongoDB Atlas persistence, idempotent creates, a coordinator with failover, a retry queue and dead-letter queue, NetworkPolicies, PodDisruptionBudgets, HPAs, containers dropped to non-root, and cursor pagination.
@@ -152,9 +152,9 @@ All six steps are implemented. The request is stored, published to RabbitMQ and 
 ## 5. Limitations and future work
 
 Still open:
-- **No API authentication.** Anyone who can reach the request service can read and change everything. NetworkPolicies limit access inside the cluster. Add API keys or JWT.
-- **Basic data model.** There is no priority, quantity, name or contact. Matching is first-come, first-served and nearest-first. Add urgency and quantity, and priority-aware matching.
-- **No CI and no frontend tests.** Backend tests exist, but nothing runs on commit. Add a GitHub Actions workflow with lint, typecheck and tests.
+- **Split requests are independent:** a request that no resource can cover becomes several requests, cancelled and completed one by one.
+- **Assignments never time out** if the provider does not answer.
+- **Little frontend testing.** CI builds and type-checks the web app and the offline queue is unit tested; the pages have no automated tests.
 - **One active coordinator.** The two standbys add no throughput, and the API returns 503 for about 3-4 s after the leader dies. Per-key locks live in the leader's memory; fencing epochs guarantee that a replaced leader cannot change data, but there is no replicated log (Raft/Paxos). Bully assumes reliable links between coordinators: if they cannot reach each other but can reach storage, they keep fencing each other off (safe, but with 503s) until the link heals.
 - **Pagination happens after a full read.** The request service reads every record from storage, then slices. It saves bandwidth but not storage reads. The UI also polls every 3 s, with no push updates.
 - **Zone names are free text** unless `ZONES` is set, so `asdf` is accepted.
@@ -165,7 +165,7 @@ Still open:
 - **Cloud deployment** is not done. The recommended path is a single VM with Docker Compose.
 - **Tombstones are never purged.** Deleted keys stay in storage as small markers so recovery cannot resurrect them. A cleanup job would be needed at scale.
 
-Fixed since earlier drafts, so do not list these as open: idempotency keys, coordinator failover, pagination, HPAs, non-root containers and NetworkPolicies.
+Fixed since earlier drafts, so do not list these as open: JWT authentication with roles, CI, role dashboards, the public feed, offline sync, idempotency keys, coordinator failover, pagination, HPAs, non-root containers and NetworkPolicies.
 
 ## 6. MongoDB Atlas persistence (optional)
 
