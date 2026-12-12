@@ -163,4 +163,4 @@ export async function requireUser(): Promise<SessionUser> {
   return user;
 }
 
-export { apiUrl };
+export { apiUrl, authUrl };

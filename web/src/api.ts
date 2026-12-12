@@ -19,6 +19,9 @@ export const REQUEST_NEXT: Record<RequestStatus, readonly RequestStatus[]> = {
 export const RESOURCE_STATUSES = ["AVAILABLE", "ASSIGNED", "UNAVAILABLE"] as const;
 export type ResourceStatus = (typeof RESOURCE_STATUSES)[number];
 
+export const SEVERITIES = ["CRITICAL", "HIGH", "MEDIUM", "LOW"] as const;
+export type Severity = (typeof SEVERITIES)[number];
+
 export interface EmergencyRequest {
   id: string;
   type: ResourceType;
@@ -26,8 +29,15 @@ export interface EmergencyRequest {
   details: string;
   status: RequestStatus;
   resourceId: string | null;
+  severity?: Severity;
+  quantity?: number;
+  peopleAffected?: number | null;
+  requestedQuantity?: number;
+  splitFrom?: string;
   distanceKm?: number | null;
   createdAt: string;
+  // The other side of a current assignment; absent otherwise.
+  contact?: { name: string; phone: string | null; email: string } | null;
 }
 
 export interface Resource {
@@ -37,6 +47,9 @@ export interface Resource {
   availability: boolean;
   status: ResourceStatus;
   assignedRequestId?: string | null;
+  capacity?: number;
+  // Units not held by any request.
+  available?: number;
   // Set when this change sent the request that was using the resource back to PENDING.
   releasedRequestId?: string;
 }
@@ -54,19 +67,19 @@ function describeError(data: unknown, status: number): string {
 // Server functions run on the Start server, which calls the request service with the signed-in
 // user's access token (read from an HttpOnly cookie, see auth.server.ts). The browser never talks to
 // the backend directly and never holds a token, so no CORS is needed.
-async function call<T>(path: string, method = "GET", body?: unknown, extraHeaders?: Record<string, string>): Promise<T> {
-  const { apiUrl, authedFetch, assertSameOrigin } = await import("./auth.server");
+async function call<T>(path: string, method = "GET", body?: unknown, service: "api" | "auth" = "api"): Promise<T> {
+  const { apiUrl, authUrl, authedFetch, assertSameOrigin } = await import("./auth.server");
   if (method !== "GET") assertSameOrigin();
   let res: Response;
   try {
-    res = await authedFetch(`${apiUrl()}${path}`, {
+    res = await authedFetch(`${service === "auth" ? authUrl() : apiUrl()}${path}`, {
       method,
-      headers: { ...(body !== undefined ? { "content-type": "application/json" } : {}), ...extraHeaders },
+      headers: body !== undefined ? { "content-type": "application/json" } : {},
       body: body !== undefined ? JSON.stringify(body) : undefined,
     });
   } catch (err) {
     if (err instanceof Error && err.name !== "TypeError") throw err; // "Not signed in" and similar
-    throw new Error("Request service is unreachable");
+    throw new Error("The service is unreachable");
   }
   const data = await res.json().catch(() => ({}));
   if (!res.ok) throw new Error(describeError(data, res.status));
@@ -98,9 +111,8 @@ export interface Page<T> {
 
 const EMPTY_PAGE = { items: [], nextCursor: null, total: 0 } as const;
 
-// An administrator sees every request, a requester their own. (A provider's assignments and the
-// public feed arrive with the dashboards.) The backend enforces this too: the choice here only
-// avoids asking for something the caller may not have.
+// An administrator sees every request, a requester their own (a provider uses listAssignments). The
+// backend enforces this too: the choice here only avoids asking for something the caller may not have.
 export const listRequests = createServerFn({ method: "GET" })
   .validator((d: { cursor?: string }) => d)
   .handler(async ({ data }): Promise<Page<EmergencyRequest>> => {
@@ -121,32 +133,80 @@ export const listResources = createServerFn({ method: "GET" })
     return call<Page<Resource>>(`/resources?limit=${PAGE_SIZE}${data.cursor ? `&cursor=${encodeURIComponent(data.cursor)}` : ""}`);
   });
 
-// The idempotency key is made once per submission by the form and sent again on every retry of the
-// same submission, so a double click or a retry after an error never creates a second record.
-export const createRequest = createServerFn({ method: "POST" })
-  .validator((d: { type: ResourceType; location: string; details: string; idempotencyKey: string }) => d)
-  .handler(({ data: { idempotencyKey, ...body } }) =>
-    call<EmergencyRequest>("/requests", "POST", body, { "idempotency-key": idempotencyKey }),
-  );
+export const listAssignments = createServerFn({ method: "GET" }).handler(() =>
+  call<{ items: EmergencyRequest[] }>("/assignments/mine"),
+);
 
-export const registerResource = createServerFn({ method: "POST" })
-  .validator((d: { type: ResourceType; location: string; availability: boolean; idempotencyKey: string }) => d)
-  .handler(({ data: { idempotencyKey, ...body } }) =>
-    call<Resource>("/resources", "POST", body, { "idempotency-key": idempotencyKey }),
-  );
+export interface FeedItem {
+  ref: string;
+  type: ResourceType;
+  severity: Severity;
+  status: RequestStatus;
+  area: string;
+  createdAt: string;
+}
 
-export const setRequestStatus = createServerFn({ method: "POST" })
-  .validator((d: { id: string; status: RequestStatus }) => d)
+export const listFeed = createServerFn({ method: "GET" })
+  .validator((d: { type?: string; severity?: string; status?: string; cursor?: string }) => d)
+  .handler(({ data }) => {
+    const query = new URLSearchParams({ limit: String(PAGE_SIZE) });
+    for (const [key, value] of Object.entries(data)) if (value) query.set(key, value);
+    return call<Page<FeedItem>>(`/feed?${query}`);
+  });
+
+export interface Stats {
+  requests: { total: number; byStatus: Record<string, number>; byType: Record<string, number> };
+  resources: {
+    total: number;
+    byStatus: Record<string, number>;
+    byType: Record<string, number>;
+    units: { free: number; total: number };
+  };
+}
+
+export const getStats = createServerFn({ method: "GET" }).handler(() => call<Stats>("/stats"));
+
+export interface Account {
+  id: string;
+  email: string;
+  name: string;
+  role: "ADMIN" | "REQUESTER" | "RESOURCE_PROVIDER";
+  status: "UNVERIFIED" | "ACTIVE" | "SUSPENDED";
+}
+
+export const listUsers = createServerFn({ method: "GET" }).handler(() =>
+  call<Page<Account>>("/admin/users?limit=200", "GET", undefined, "auth"),
+);
+
+export const setUserStatus = createServerFn({ method: "POST" })
+  .validator((d: { id: string; status: "ACTIVE" | "SUSPENDED" }) => d)
   .handler(({ data }) =>
-    call<EmergencyRequest>(`/requests/${encodeURIComponent(data.id)}/status`, "PUT", { status: data.status }),
+    call<{ user: Account }>(`/admin/users/${encodeURIComponent(data.id)}/status`, "PUT", { status: data.status }, "auth"),
   );
 
-export const setResourceStatus = createServerFn({ method: "POST" })
-  .validator((d: { id: string; status: ResourceStatus }) => d)
-  .handler(({ data }) =>
-    call<Resource>(`/resources/${encodeURIComponent(data.id)}/status`, "PUT", { status: data.status }),
-  );
+export interface Candidate {
+  id: string;
+  location: string;
+  capacity: number;
+  free: number;
+  distanceKm: number | null;
+}
 
-export const triggerMatch = createServerFn({ method: "POST" })
-  .validator((d: { id: string }) => d)
-  .handler(({ data }) => call<{ queued: boolean }>(`/match/${encodeURIComponent(data.id)}`, "POST"));
+export const listMatching = createServerFn({ method: "GET" }).handler(() =>
+  call<{ items: Array<{ request: EmergencyRequest; candidates: Candidate[] }> }>("/matching"),
+);
+
+export interface Cluster {
+  coordinators: Array<{ name: string; reachable: boolean; leader: boolean; epoch: number | null }>;
+  shards: Array<{
+    shard: number;
+    live: number;
+    total: number;
+    quorum: number;
+    stored: { requests: number; resources: number; users: number } | null;
+    nodes: Array<{ id: string; status: "up" | "syncing" | "down" }>;
+  }>;
+  queues: { waiting: number; retry: number; dead: number; consumers: number } | null;
+}
+
+export const getCluster = createServerFn({ method: "GET" }).handler(() => call<Cluster>("/cluster"));
