@@ -9,7 +9,7 @@ import {
   type Resource,
 } from "@emergency/shared";
 import { processMatch } from "../src/worker";
-import { sweepPending } from "../src/sweeper";
+import { releaseStaleClaims, sweepPending } from "../src/sweeper";
 
 let counter = 0;
 async function addRequest(store: MemoryStore, type: RequestType, location: string, createdAt = new Date().toISOString()) {
@@ -44,7 +44,7 @@ describe("processMatch", () => {
     const list = store.list.bind(store);
     store.list = (async (prefix: string) => (prefixes.push(prefix), list(prefix))) as typeof store.list;
     expect(await processMatch(req.id, store)).toBe("assigned");
-    expect(prefixes).toEqual(["resource:food:"]);
+    expect(prefixes.filter((p) => p.startsWith("resource:"))).toEqual(["resource:food:"]);
   });
 
   it("leaves the request PENDING when nothing matches", async () => {
@@ -265,5 +265,150 @@ describe("distance-based matching", () => {
     expect(outcomes.every((o) => o === "assigned")).toBe(true);
     const used = (await Promise.all(reqs.map((r) => request(store, r.id)))).map((r) => r!.resourceId);
     expect(new Set(used).size).toBe(3);
+  });
+});
+
+describe("duplicate jobs and stale claims", () => {
+  it("keeps the claim when another worker finished the same job with the same resource", async () => {
+    const store = new MemoryStore();
+    const res = await addResource(store, "water", "Zone A");
+    const req = await addRequest(store, "water", "Zone A");
+    const cas = store.cas.bind(store);
+    let raced = false;
+    // The second worker runs after the first has claimed the resource but before it updates the request.
+    store.cas = async (key, version, value) => {
+      if (!raced && key === requestKey(req.id)) {
+        raced = true;
+        expect(await processMatch(req.id, store)).toBe("assigned");
+      }
+      return cas(key, version, value);
+    };
+    expect(await processMatch(req.id, store)).toBe("skipped");
+    expect(await request(store, req.id)).toMatchObject({ status: "ASSIGNED", resourceId: res.id });
+    expect(await resource(store, res.id)).toMatchObject({ status: "ASSIGNED", assignedRequestId: req.id });
+  });
+
+  it("frees a resource left claimed by a finished request, and only that", async () => {
+    const store = new MemoryStore();
+    const done = await addResource(store, "water", "Zone A");
+    const busy = await addResource(store, "water", "Zone B");
+    const half = await addResource(store, "water", "Zone C");
+    const [finished, active, waiting] = [
+      await addRequest(store, "water", "Zone A"),
+      await addRequest(store, "water", "Zone B"),
+      await addRequest(store, "water", "Zone C"),
+    ];
+    await store.put(requestKey(finished.id), { ...finished, status: "COMPLETED", resourceId: done.id });
+    await store.put(requestKey(active.id), { ...active, status: "IN_PROGRESS", resourceId: busy.id });
+    for (const [r, owner] of [[done, finished], [busy, active], [half, waiting]] as const) {
+      await store.put(resourceKey(r.id), { ...r, status: "ASSIGNED", availability: false, assignedRequestId: owner.id });
+    }
+    expect(await releaseStaleClaims(store)).toBe(1);
+    expect(await resource(store, done.id)).toMatchObject({ status: "AVAILABLE", assignedRequestId: null });
+    expect((await resource(store, busy.id))!.status).toBe("ASSIGNED");
+    expect((await resource(store, half.id))!.status).toBe("ASSIGNED");
+  });
+});
+
+describe("units and priority", () => {
+  const put = (store: MemoryStore, r: EmergencyRequest) => store.put(requestKey(r.id), r);
+  async function water(store: MemoryStore, capacity: number) {
+    const res = await addResource(store, "water", "Zone A");
+    await store.put(resourceKey(res.id), { ...res, capacity });
+    return res.id;
+  }
+  async function need(store: MemoryStore, quantity: number, severity: EmergencyRequest["severity"] = "MEDIUM", minutesAgo = 0) {
+    const r = await addRequest(store, "water", "Zone A", new Date(Date.now() - minutesAgo * 60_000).toISOString());
+    await put(store, { ...r, quantity, severity });
+    return r.id;
+  }
+
+  it("shares a resource until its units run out", async () => {
+    const store = new MemoryStore();
+    const id = await water(store, 10);
+    const first = await need(store, 6);
+    expect(await processMatch(first, store)).toBe("assigned");
+    expect(await resource(store, id)).toMatchObject({ status: "AVAILABLE", available: 4 });
+    expect(await processMatch(await need(store, 4), store)).toBe("assigned");
+    expect(await resource(store, id)).toMatchObject({ status: "ASSIGNED", availability: false, available: 0 });
+  });
+
+  it("never hands out the same units twice", async () => {
+    const store = new MemoryStore();
+    const id = await water(store, 10);
+    const ids = [await need(store, 4), await need(store, 4), await need(store, 4)];
+    await Promise.all(ids.map((r) => processMatch(r, store)));
+    expect((await resource(store, id))!.available).toBe(0);
+    const all = (await store.list<EmergencyRequest>("request:")).map((e) => e.value);
+    const total = (status: string) => all.filter((r) => r.status === status).reduce((sum, r) => sum + r.quantity!, 0);
+    // Ten units given out, the two that did not fit still waiting.
+    expect([total("ASSIGNED"), total("PENDING")]).toEqual([10, 2]);
+  });
+
+  it("serves the more severe request first, even when the job is for another one", async () => {
+    const store = new MemoryStore();
+    await water(store, 1);
+    const low = await need(store, 1, "LOW", 5);
+    const critical = await need(store, 1, "CRITICAL");
+    expect(await processMatch(low, store)).toBe("no-match");
+    expect((await request(store, critical))!.status).toBe("ASSIGNED");
+  });
+
+  it("lets a long wait outrank severity", async () => {
+    const store = new MemoryStore();
+    await water(store, 1);
+    const old = await need(store, 1, "LOW", 240);
+    await need(store, 1, "CRITICAL");
+    expect(await processMatch(old, store)).toBe("assigned");
+  });
+});
+
+describe("requests bigger than what is free", () => {
+  const all = async (store: MemoryStore) => (await store.list<EmergencyRequest>("request:")).map((e) => e.value);
+  async function setup(...capacities: number[]) {
+    const store = new MemoryStore();
+    for (const capacity of capacities) {
+      const r = await addResource(store, "water", "Zone A");
+      await store.put(resourceKey(r.id), { ...r, capacity });
+    }
+    const asked = await addRequest(store, "water", "Zone A");
+    await store.put(requestKey(asked.id), { ...asked, quantity: 60 });
+    return { store, id: asked.id };
+  }
+
+  it("takes what is free now and waits for the rest", async () => {
+    const { store, id } = await setup(50);
+    expect(await processMatch(id, store)).toBe("assigned");
+    expect(await request(store, id)).toMatchObject({ status: "ASSIGNED", quantity: 50, requestedQuantity: 60 });
+    const rest = (await all(store)).find((r) => r.splitFrom === id)!;
+    expect(rest).toMatchObject({ status: "PENDING", quantity: 10, resourceId: null });
+    // More water appears: the remainder gets it.
+    const more = await addResource(store, "water", "Zone A");
+    await store.put(resourceKey(more.id), { ...more, capacity: 30 });
+    expect(await processMatch(rest.id, store)).toBe("assigned");
+    expect(await resource(store, more.id)).toMatchObject({ available: 20 });
+  });
+
+  it("is covered by several resources at once when they are there", async () => {
+    const { store, id } = await setup(50, 30);
+    await processMatch(id, store);
+    const parts = await all(store);
+    expect(parts.map((r) => r.quantity).sort()).toEqual([10, 50]);
+    expect(parts.every((r) => r.status === "ASSIGNED")).toBe(true);
+  });
+
+  it("prefers one resource that covers everything", async () => {
+    const { store, id } = await setup(50, 80);
+    await processMatch(id, store);
+    expect(await all(store)).toHaveLength(1);
+  });
+
+  it("creates a remainder that was lost when the matcher stopped", async () => {
+    const { store, id } = await setup(50);
+    await processMatch(id, store);
+    const rest = (await request(store, id))!.remainder!;
+    await store.delete(requestKey(rest.id));
+    await sweepPending(store, async () => {}, 0);
+    expect(await request(store, rest.id)).toMatchObject({ status: "PENDING", quantity: 10 });
   });
 });

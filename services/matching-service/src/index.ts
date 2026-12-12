@@ -7,7 +7,8 @@ const port = Number(process.env.PORT ?? 3007);
 const coordinatorUrl = process.env.COORDINATOR_URL ?? "http://localhost:3006";
 const rabbitUrl = process.env.RABBITMQ_URL ?? "amqp://localhost:5672";
 const sweepMs = Number(process.env.SWEEP_MS ?? 15000);
-const radiusKm = Number(process.env.MATCH_RADIUS_KM ?? 5);
+// Unset: the distance depends on the request's severity (shared/src/match.ts). Set: one distance for all.
+const radiusKm = process.env.MATCH_RADIUS_KM ? Number(process.env.MATCH_RADIUS_KM) : undefined;
 const sweepMinAgeMs = Number(process.env.SWEEP_MIN_AGE_MS ?? 10000);
 
 const store = new CoordinatorStore(coordinatorUrl);
