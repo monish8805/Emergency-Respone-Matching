@@ -29,6 +29,7 @@ import {
   type TokenVerifier,
   type UserRecord,
   logErrors,
+  idFromIdempotencyKey,
 } from "@emergency/shared";
 import { dummyHash, hashPassword, verifyPassword } from "./passwords";
 import { IpLimiter, LoginThrottle } from "./throttle";
@@ -455,8 +456,11 @@ export function createAuthApp({ store, issueAccessToken, verify, mailer, otpSecr
     const role = typeof req.query.role === "string" ? (req.query.role as Role) : undefined;
     const status = typeof req.query.status === "string" ? req.query.status : undefined;
     const cursor = typeof req.query.cursor === "string" && req.query.cursor ? req.query.cursor : undefined;
+    // A sign-up that stopped half way leaves a record no email points to: it cannot be used, so it is not listed.
+    const owners = new Set((await store.list<{ userId: string }>("useremail:")).map((e) => e.value.userId));
     const users = (await store.list<UserRecord>(USER_PREFIX))
       .map((e) => e.value)
+      .filter((u) => owners.has(u.id))
       .filter((u) => (!role || u.role === role) && (!status || u.status === status))
       .sort((a, b) => a.createdAt.localeCompare(b.createdAt) || a.id.localeCompare(b.id));
     const page = paginate(users, (u) => u.id, cursor, limit);
@@ -540,9 +544,17 @@ export async function ensureAdmin(
   const normalized = emailSchema.parse(email);
   adminBootstrapPasswordSchema.parse(password);
   const adminPhone = phone ? phoneSchema.parse(phone) : undefined;
+  // Looked up first, so that a restart writes nothing when the account is there.
+  const fillPhone = async () => {
+    const index = await store.get<{ userId: string }>(emailIndexKey(normalized));
+    if (index && adminPhone) await updateRecord<UserRecord>(store, userKey(index.userId), (u) => (u.phone ? u : { ...u, phone: adminPhone }));
+    return index !== undefined;
+  };
+  if (await fillPhone()) return "exists";
   const t = new Date(now()).toISOString();
   const user: UserRecord = {
-    id: randomUUID(),
+    // Derived from the email, so a retry after a half-finished attempt reuses the same record.
+    id: idFromIdempotencyKey(normalized, "bootstrap-admin"),
     email: normalized,
     name: "Administrator",
     role: "ADMIN",
@@ -554,11 +566,7 @@ export async function ensureAdmin(
   };
   await store.cas(userKey(user.id), null, user);
   if (!(await store.cas(emailIndexKey(normalized), null, { userId: user.id }))) {
-    await store.delete(userKey(user.id));
-    if (adminPhone) {
-      const index = await store.get<{ userId: string }>(emailIndexKey(normalized));
-      if (index) await updateRecord<UserRecord>(store, userKey(index.userId), (u) => (u.phone ? u : { ...u, phone: adminPhone }));
-    }
+    await fillPhone();
     return "exists";
   }
   return "created";
