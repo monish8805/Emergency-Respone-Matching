@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { HeadContent, Outlet, Scripts, createRootRoute } from "@tanstack/react-router";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { MutationCache, QueryCache, QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import appCss from "../styles.css?url";
 
 export const Route = createRootRoute({
@@ -16,7 +16,16 @@ export const Route = createRootRoute({
 });
 
 function RootComponent() {
-  const [queryClient] = useState(() => new QueryClient());
+  // Every failed action or data load is also printed in the browser console (F12 > Console).
+  const [queryClient] = useState(
+    () =>
+      new QueryClient({
+        mutationCache: new MutationCache({ onError: (error) => console.error(`[app] action failed: ${error.message}`) }),
+        queryCache: new QueryCache({
+          onError: (error, query) => console.error(`[app] loading ${String(query.queryKey[0])} failed: ${error.message}`),
+        }),
+      }),
+  );
   return (
     <html lang="en">
       <head>

@@ -28,6 +28,7 @@ import {
   type SessionRecord,
   type TokenVerifier,
   type UserRecord,
+  logErrors,
 } from "@emergency/shared";
 import { dummyHash, hashPassword, verifyPassword } from "./passwords";
 import { IpLimiter, LoginThrottle } from "./throttle";
@@ -129,6 +130,7 @@ export function createAuthApp({ store, issueAccessToken, verify, mailer, otpSecr
   const trust = process.env.TRUST_PROXY;
   if (trust !== undefined) app.set("trust proxy", /^\d+$/.test(trust) ? Number(trust) : trust);
   app.disable("x-powered-by");
+  app.use(logErrors("auth"));
   app.use(express.json({ limit: "10kb" }));
 
   const invalid = (res: express.Response, error: z.ZodError) =>
@@ -356,6 +358,7 @@ export function createAuthApp({ store, issueAccessToken, verify, mailer, otpSecr
     // Always do one password verification, so a missing account costs the same as a wrong password.
     const correct = await verifyPassword(user?.passwordHash ?? (await dummyHash()), password);
     if (!user || !correct) {
+      res.locals.reason = user ? "wrong password" : "no account with that email";
       await throttle.recordFailure(email);
       return res.status(401).json({ error: "invalid email or password" });
     }

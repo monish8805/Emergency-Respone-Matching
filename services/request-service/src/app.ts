@@ -31,6 +31,7 @@ import {
   parseCoordinates,
   resourcePrefix,
   httpErrorMessage,
+  logErrors,
   REQUEST_TYPES,
   canTransition,
   REQUEST_TRANSITIONS,
@@ -59,6 +60,7 @@ const BODY_LIMIT = "100kb";
 export function createRequestApp({ store, verify, publishMatch, checkRabbit, coordinatorHealth, zones }: RequestAppDeps) {
   const app = express();
   app.disable("x-powered-by");
+  app.use(logErrors("request"));
   app.use(express.json({ limit: BODY_LIMIT }));
 
   const invalid = (res: express.Response, error: ZodError) =>
