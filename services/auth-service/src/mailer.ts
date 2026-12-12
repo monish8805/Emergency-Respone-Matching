@@ -7,6 +7,8 @@ export interface OtpMessage {
   to: { email: string; name: string };
   code: string;
   validMinutes: number;
+  // What the code is for; sign-up verification when left out.
+  purpose?: "verify" | "reset";
 }
 
 export interface Mailer {
@@ -34,14 +36,17 @@ export class BrevoMailer implements Mailer {
     this.fetchImpl = options.fetchImpl ?? fetch;
   }
 
-  async sendOtp({ to, code, validMinutes }: OtpMessage): Promise<void> {
+  async sendOtp({ to, code, validMinutes, purpose }: OtpMessage): Promise<void> {
+    const reset = purpose === "reset";
+    const kind = reset ? "password reset" : "verification";
+    const ignore = reset ? "If you did not ask to reset your password" : "If you did not create an account";
     const text =
-      `Your Emergency Response verification code is ${code}.\n\n` +
-      `It is valid for ${validMinutes} minutes. If you did not create an account, ignore this email.`;
+      `Your Emergency Response ${kind} code is ${code}.\n\n` +
+      `It is valid for ${validMinutes} minutes. ${ignore}, ignore this email.`;
     const html =
-      `<p>Your Emergency Response verification code is:</p>` +
+      `<p>Your Emergency Response ${kind} code is:</p>` +
       `<p style="font-size:28px;font-weight:700;letter-spacing:6px">${code}</p>` +
-      `<p>It is valid for ${validMinutes} minutes. If you did not create an account, you can ignore this email.</p>`;
+      `<p>It is valid for ${validMinutes} minutes. ${ignore}, you can ignore this email.</p>`;
     let res: Response;
     try {
       res = await this.fetchImpl(this.endpoint, {
@@ -50,7 +55,7 @@ export class BrevoMailer implements Mailer {
         body: JSON.stringify({
           sender: this.options.sender,
           to: [{ email: to.email, name: to.name }],
-          subject: "Your verification code",
+          subject: `Your ${kind} code`,
           textContent: text,
           htmlContent: html,
         }),
@@ -70,7 +75,7 @@ export class BrevoMailer implements Mailer {
 
 export class ConsoleMailer implements Mailer {
   constructor(private readonly log: (line: string) => void = console.log) {}
-  async sendOtp({ to, code, validMinutes }: OtpMessage): Promise<void> {
-    this.log(`[DEV EMAIL] verification code for ${to.email}: ${code} (valid ${validMinutes} min). Not sent: EMAIL_PROVIDER=console`);
+  async sendOtp({ to, code, validMinutes, purpose }: OtpMessage): Promise<void> {
+    this.log(`[DEV EMAIL] ${purpose === "reset" ? "password reset" : "verification"} code for ${to.email}: ${code} (valid ${validMinutes} min). Not sent: EMAIL_PROVIDER=console`);
   }
 }

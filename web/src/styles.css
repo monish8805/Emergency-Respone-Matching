@@ -48,3 +48,10 @@ button.link { padding: 0; font-weight: 600; color: #c62828; background: none; te
 button.link:hover { background: none; color: #a82020; }
 .stack { max-width: 420px; }
 small { font-weight: 400; color: #65676b; }
+
+main.narrow { max-width: 460px; }
+dialog { width: min(380px, calc(100vw - 32px)); border: 0; border-radius: 10px; padding: 0; box-shadow: 0 10px 40px rgba(0,0,0,.25); }
+dialog::backdrop { background: rgba(0,0,0,.5); }
+dialog form { box-shadow: none; }
+input.code { font-size: 1.5rem; letter-spacing: 8px; text-align: center; }
+.actions { display: flex; justify-content: space-between; gap: 12px; margin: 12px 0 0; }

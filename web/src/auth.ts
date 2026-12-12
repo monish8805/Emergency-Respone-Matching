@@ -95,6 +95,27 @@ export const resendCode = createServerFn({ method: "POST" })
     return (await res.json()) as { resendAfterSeconds: number };
   });
 
+// Emails a password reset code. The answer is the same whether or not the account exists.
+export const forgotPassword = createServerFn({ method: "POST" })
+  .validator((d: { email: string }) => d)
+  .handler(async ({ data }): Promise<{ resendAfterSeconds: number }> => {
+    const server = await import("./auth.server");
+    server.assertSameOrigin();
+    const res = await server.callAuth("/auth/forgot", data);
+    if (!res.ok) throw new Error(await errorMessage(res));
+    return (await res.json()) as { resendAfterSeconds: number };
+  });
+
+export const resetPassword = createServerFn({ method: "POST" })
+  .validator((d: { email: string; code: string; password: string }) => d)
+  .handler(async ({ data }): Promise<void> => {
+    const server = await import("./auth.server");
+    server.assertSameOrigin();
+    const res = await server.callAuth("/auth/reset", data);
+    if (!res.ok) throw new Error(await errorMessage(res));
+    server.clearSessionCookies();
+  });
+
 // Ends the session on the server (its refresh token stops working), then clears the cookies.
 export const logout = createServerFn({ method: "POST" }).handler(async (): Promise<void> => {
   const server = await import("./auth.server");
