@@ -12,6 +12,7 @@ export type Action =
   | "request:list-own"
   | "request:read"
   | "request:match"
+  | "request:assign"
   | "resource:register"
   | "resource:list-all"
   | "resource:list-own"
@@ -39,6 +40,7 @@ export function can(p: Principal, action: Action, target: Target = {}): boolean 
     case "request:create":
       return p.role === "REQUESTER";
     case "request:list-all":
+    case "request:assign": // choosing the resource by hand
     case "resource:list-all":
     case "admin:system":
     case "admin:users":

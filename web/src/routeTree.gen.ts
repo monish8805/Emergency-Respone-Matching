@@ -10,11 +10,56 @@
 
 import { Route as rootRouteImport } from './routes/__root'
 import { Route as IndexRouteImport } from './routes/index'
+import { Route as AdminRouteImport } from './routes/admin'
+import { Route as AllRequestsRouteImport } from './routes/all-requests'
+import { Route as AllResourcesRouteImport } from './routes/all-resources'
+import { Route as AssignmentsRouteImport } from './routes/assignments'
+import { Route as FeedRouteImport } from './routes/feed'
+import { Route as ForgotPasswordRouteImport } from './routes/forgot-password'
 import { Route as LoginRouteImport } from './routes/login'
+import { Route as MatchingRouteImport } from './routes/matching'
+import { Route as NewRequestRouteImport } from './routes/new-request'
+import { Route as NewResourceRouteImport } from './routes/new-resource'
+import { Route as ProviderRouteImport } from './routes/provider'
+import { Route as RequesterRouteImport } from './routes/requester'
+import { Route as SignupRouteImport } from './routes/signup'
+import { Route as SystemRouteImport } from './routes/system'
+import { Route as UsersRouteImport } from './routes/users'
+import { Route as ApiSyncRouteImport } from './routes/api.sync'
 
 const IndexRoute = IndexRouteImport.update({
   id: '/',
   path: '/',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const AdminRoute = AdminRouteImport.update({
+  id: '/admin',
+  path: '/admin',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const AllRequestsRoute = AllRequestsRouteImport.update({
+  id: '/all-requests',
+  path: '/all-requests',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const AllResourcesRoute = AllResourcesRouteImport.update({
+  id: '/all-resources',
+  path: '/all-resources',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const AssignmentsRoute = AssignmentsRouteImport.update({
+  id: '/assignments',
+  path: '/assignments',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const FeedRoute = FeedRouteImport.update({
+  id: '/feed',
+  path: '/feed',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ForgotPasswordRoute = ForgotPasswordRouteImport.update({
+  id: '/forgot-password',
+  path: '/forgot-password',
   getParentRoute: () => rootRouteImport,
 } as any)
 const LoginRoute = LoginRouteImport.update({
@@ -22,31 +67,188 @@ const LoginRoute = LoginRouteImport.update({
   path: '/login',
   getParentRoute: () => rootRouteImport,
 } as any)
+const MatchingRoute = MatchingRouteImport.update({
+  id: '/matching',
+  path: '/matching',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const NewRequestRoute = NewRequestRouteImport.update({
+  id: '/new-request',
+  path: '/new-request',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const NewResourceRoute = NewResourceRouteImport.update({
+  id: '/new-resource',
+  path: '/new-resource',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ProviderRoute = ProviderRouteImport.update({
+  id: '/provider',
+  path: '/provider',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const RequesterRoute = RequesterRouteImport.update({
+  id: '/requester',
+  path: '/requester',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const SignupRoute = SignupRouteImport.update({
+  id: '/signup',
+  path: '/signup',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const SystemRoute = SystemRouteImport.update({
+  id: '/system',
+  path: '/system',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const UsersRoute = UsersRouteImport.update({
+  id: '/users',
+  path: '/users',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ApiSyncRoute = ApiSyncRouteImport.update({
+  id: '/api/sync',
+  path: '/api/sync',
+  getParentRoute: () => rootRouteImport,
+} as any)
 
 export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
+  '/admin': typeof AdminRoute
+  '/all-requests': typeof AllRequestsRoute
+  '/all-resources': typeof AllResourcesRoute
+  '/assignments': typeof AssignmentsRoute
+  '/feed': typeof FeedRoute
+  '/forgot-password': typeof ForgotPasswordRoute
   '/login': typeof LoginRoute
+  '/matching': typeof MatchingRoute
+  '/new-request': typeof NewRequestRoute
+  '/new-resource': typeof NewResourceRoute
+  '/provider': typeof ProviderRoute
+  '/requester': typeof RequesterRoute
+  '/signup': typeof SignupRoute
+  '/system': typeof SystemRoute
+  '/users': typeof UsersRoute
+  '/api/sync': typeof ApiSyncRoute
 }
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
+  '/admin': typeof AdminRoute
+  '/all-requests': typeof AllRequestsRoute
+  '/all-resources': typeof AllResourcesRoute
+  '/assignments': typeof AssignmentsRoute
+  '/feed': typeof FeedRoute
+  '/forgot-password': typeof ForgotPasswordRoute
   '/login': typeof LoginRoute
+  '/matching': typeof MatchingRoute
+  '/new-request': typeof NewRequestRoute
+  '/new-resource': typeof NewResourceRoute
+  '/provider': typeof ProviderRoute
+  '/requester': typeof RequesterRoute
+  '/signup': typeof SignupRoute
+  '/system': typeof SystemRoute
+  '/users': typeof UsersRoute
+  '/api/sync': typeof ApiSyncRoute
 }
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
   '/': typeof IndexRoute
+  '/admin': typeof AdminRoute
+  '/all-requests': typeof AllRequestsRoute
+  '/all-resources': typeof AllResourcesRoute
+  '/assignments': typeof AssignmentsRoute
+  '/feed': typeof FeedRoute
+  '/forgot-password': typeof ForgotPasswordRoute
   '/login': typeof LoginRoute
+  '/matching': typeof MatchingRoute
+  '/new-request': typeof NewRequestRoute
+  '/new-resource': typeof NewResourceRoute
+  '/provider': typeof ProviderRoute
+  '/requester': typeof RequesterRoute
+  '/signup': typeof SignupRoute
+  '/system': typeof SystemRoute
+  '/users': typeof UsersRoute
+  '/api/sync': typeof ApiSyncRoute
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
-  fullPaths: '/' | '/login'
+  fullPaths:
+    | '/'
+    | '/admin'
+    | '/all-requests'
+    | '/all-resources'
+    | '/assignments'
+    | '/feed'
+    | '/forgot-password'
+    | '/login'
+    | '/matching'
+    | '/new-request'
+    | '/new-resource'
+    | '/provider'
+    | '/requester'
+    | '/signup'
+    | '/system'
+    | '/users'
+    | '/api/sync'
   fileRoutesByTo: FileRoutesByTo
-  to: '/' | '/login'
-  id: '__root__' | '/' | '/login'
+  to:
+    | '/'
+    | '/admin'
+    | '/all-requests'
+    | '/all-resources'
+    | '/assignments'
+    | '/feed'
+    | '/forgot-password'
+    | '/login'
+    | '/matching'
+    | '/new-request'
+    | '/new-resource'
+    | '/provider'
+    | '/requester'
+    | '/signup'
+    | '/system'
+    | '/users'
+    | '/api/sync'
+  id:
+    | '__root__'
+    | '/'
+    | '/admin'
+    | '/all-requests'
+    | '/all-resources'
+    | '/assignments'
+    | '/feed'
+    | '/forgot-password'
+    | '/login'
+    | '/matching'
+    | '/new-request'
+    | '/new-resource'
+    | '/provider'
+    | '/requester'
+    | '/signup'
+    | '/system'
+    | '/users'
+    | '/api/sync'
   fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
   IndexRoute: typeof IndexRoute
+  AdminRoute: typeof AdminRoute
+  AllRequestsRoute: typeof AllRequestsRoute
+  AllResourcesRoute: typeof AllResourcesRoute
+  AssignmentsRoute: typeof AssignmentsRoute
+  FeedRoute: typeof FeedRoute
+  ForgotPasswordRoute: typeof ForgotPasswordRoute
   LoginRoute: typeof LoginRoute
+  MatchingRoute: typeof MatchingRoute
+  NewRequestRoute: typeof NewRequestRoute
+  NewResourceRoute: typeof NewResourceRoute
+  ProviderRoute: typeof ProviderRoute
+  RequesterRoute: typeof RequesterRoute
+  SignupRoute: typeof SignupRoute
+  SystemRoute: typeof SystemRoute
+  UsersRoute: typeof UsersRoute
+  ApiSyncRoute: typeof ApiSyncRoute
 }
 
 declare module '@tanstack/react-router' {
@@ -58,6 +260,48 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof IndexRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/admin': {
+      id: '/admin'
+      path: '/admin'
+      fullPath: '/admin'
+      preLoaderRoute: typeof AdminRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/all-requests': {
+      id: '/all-requests'
+      path: '/all-requests'
+      fullPath: '/all-requests'
+      preLoaderRoute: typeof AllRequestsRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/all-resources': {
+      id: '/all-resources'
+      path: '/all-resources'
+      fullPath: '/all-resources'
+      preLoaderRoute: typeof AllResourcesRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/assignments': {
+      id: '/assignments'
+      path: '/assignments'
+      fullPath: '/assignments'
+      preLoaderRoute: typeof AssignmentsRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/feed': {
+      id: '/feed'
+      path: '/feed'
+      fullPath: '/feed'
+      preLoaderRoute: typeof FeedRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/forgot-password': {
+      id: '/forgot-password'
+      path: '/forgot-password'
+      fullPath: '/forgot-password'
+      preLoaderRoute: typeof ForgotPasswordRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/login': {
       id: '/login'
       path: '/login'
@@ -65,12 +309,90 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof LoginRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/matching': {
+      id: '/matching'
+      path: '/matching'
+      fullPath: '/matching'
+      preLoaderRoute: typeof MatchingRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/new-request': {
+      id: '/new-request'
+      path: '/new-request'
+      fullPath: '/new-request'
+      preLoaderRoute: typeof NewRequestRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/new-resource': {
+      id: '/new-resource'
+      path: '/new-resource'
+      fullPath: '/new-resource'
+      preLoaderRoute: typeof NewResourceRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/provider': {
+      id: '/provider'
+      path: '/provider'
+      fullPath: '/provider'
+      preLoaderRoute: typeof ProviderRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/requester': {
+      id: '/requester'
+      path: '/requester'
+      fullPath: '/requester'
+      preLoaderRoute: typeof RequesterRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/signup': {
+      id: '/signup'
+      path: '/signup'
+      fullPath: '/signup'
+      preLoaderRoute: typeof SignupRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/system': {
+      id: '/system'
+      path: '/system'
+      fullPath: '/system'
+      preLoaderRoute: typeof SystemRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/users': {
+      id: '/users'
+      path: '/users'
+      fullPath: '/users'
+      preLoaderRoute: typeof UsersRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/api/sync': {
+      id: '/api/sync'
+      path: '/api/sync'
+      fullPath: '/api/sync'
+      preLoaderRoute: typeof ApiSyncRouteImport
+      parentRoute: typeof rootRouteImport
+    }
   }
 }
 
 const rootRouteChildren: RootRouteChildren = {
   IndexRoute: IndexRoute,
+  AdminRoute: AdminRoute,
+  AllRequestsRoute: AllRequestsRoute,
+  AllResourcesRoute: AllResourcesRoute,
+  AssignmentsRoute: AssignmentsRoute,
+  FeedRoute: FeedRoute,
+  ForgotPasswordRoute: ForgotPasswordRoute,
   LoginRoute: LoginRoute,
+  MatchingRoute: MatchingRoute,
+  NewRequestRoute: NewRequestRoute,
+  NewResourceRoute: NewResourceRoute,
+  ProviderRoute: ProviderRoute,
+  RequesterRoute: RequesterRoute,
+  SignupRoute: SignupRoute,
+  SystemRoute: SystemRoute,
+  UsersRoute: UsersRoute,
+  ApiSyncRoute: ApiSyncRoute,
 }
 export const routeTree = rootRouteImport
   ._addFileChildren(rootRouteChildren)

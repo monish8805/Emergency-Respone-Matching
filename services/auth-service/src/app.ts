@@ -28,12 +28,14 @@ import {
   type SessionRecord,
   type TokenVerifier,
   type UserRecord,
+  logErrors,
+  idFromIdempotencyKey,
 } from "@emergency/shared";
 import { dummyHash, hashPassword, verifyPassword } from "./passwords";
 import { IpLimiter, LoginThrottle } from "./throttle";
 import { DEFAULT_OTP_SETTINGS, OtpService } from "./otp";
 import { MailerError, type Mailer } from "./mailer";
-import { normalizePhone, phoneSchema } from "./phone";
+import { phoneSchema } from "./phone";
 
 export interface AuthConfig {
   accessTtlSeconds: number;
@@ -53,9 +55,9 @@ export const DEFAULT_AUTH_CONFIG: AuthConfig = {
   accessTtlSeconds: 10 * 60,
   refreshTtlMs: 7 * 24 * 3600_000,
   sessionMaxAgeMs: 30 * 24 * 3600_000,
-  maxFailures: 5,
-  lockMs: 15 * 60_000,
-  failureWindowMs: 15 * 60_000,
+  maxFailures: 3,
+  lockMs: 60_000,
+  failureWindowMs: 60_000,
   rotationGraceMs: 10_000,
   ipLimit: { max: 60, windowMs: 60_000 },
   otp: DEFAULT_OTP_SETTINGS,
@@ -67,7 +69,7 @@ export interface AuthDeps {
   issueAccessToken: (principal: Principal, ttlSeconds: number) => Promise<string>;
   // Verifies access tokens, for the endpoints that need a signed-in caller.
   verify: TokenVerifier;
-  // Sends the one-time code that confirms an email address at sign-up.
+  // Sends the one-time codes (sign-up confirmation and password reset).
   mailer: Mailer;
   // Secret that keys the stored code hashes (OTP_SECRET).
   otpSecret: string;
@@ -93,11 +95,15 @@ const registerSchema = z.object({
   role: z.enum(SELF_SERVICE_ROLES),
   phone: phoneSchema,
 });
-// The phone number is optional in the schema only for accounts created before numbers were
-// collected; if the account has one, the sign-in must supply it (checked below).
-const loginSchema = z.object({ email: emailSchema, password: z.string().min(1).max(128), phone: z.string().max(32).optional() });
+const loginSchema = z.object({ email: emailSchema, password: z.string().min(1).max(128) });
+// The bootstrap administrator's password comes from the operator's environment and may be shorter
+// than what people signing up are allowed.
+const adminBootstrapPasswordSchema = z.string().min(6, "at least 6 characters").max(128, "at most 128 characters");
 const verifySchema = z.object({ email: emailSchema, code: z.string().regex(/^\d{6}$/, "the code is 6 digits") });
 const resendSchema = z.object({ email: emailSchema });
+const resetSchema = verifySchema.extend({ password: passwordSchema });
+// Keeps reset codes apart from sign-up codes: one can never be used as the other.
+const resetSubject = (userId: string) => `reset:${userId}`;
 const adminCreateSchema = z.object({
   email: emailSchema,
   password: passwordSchema,
@@ -125,6 +131,7 @@ export function createAuthApp({ store, issueAccessToken, verify, mailer, otpSecr
   const trust = process.env.TRUST_PROXY;
   if (trust !== undefined) app.set("trust proxy", /^\d+$/.test(trust) ? Number(trust) : trust);
   app.disable("x-powered-by");
+  app.use(logErrors("auth"));
   app.use(express.json({ limit: "10kb" }));
 
   const invalid = (res: express.Response, error: z.ZodError) =>
@@ -274,7 +281,7 @@ export function createAuthApp({ store, issueAccessToken, verify, mailer, otpSecr
   });
 
   // Sends a new code. Always answers the same way, so it cannot be used to find out which emails are
-  // registered; the limits (60 s apart, 5 an hour) are enforced silently.
+  // registered; the limits (20 s apart, 5 an hour) are enforced silently.
   app.post("/auth/resend", limitByIp, async (req, res) => {
     const parsed = resendSchema.safeParse(req.body);
     if (!parsed.success) return invalid(res, parsed.error);
@@ -284,10 +291,60 @@ export function createAuthApp({ store, issueAccessToken, verify, mailer, otpSecr
     res.json({ ok: true, resendAfterSeconds: Math.ceil(config.otp.resendCooldownMs / 1000) });
   });
 
+  // Emails a password reset code. Always answers the same way, and does not wait for the mail
+  // provider, so neither the answer nor its timing says which emails are registered.
+  app.post("/auth/forgot", limitByIp, async (req, res) => {
+    const parsed = resendSchema.safeParse(req.body);
+    if (!parsed.success) return invalid(res, parsed.error);
+    const index = await store.get<{ userId: string }>(emailIndexKey(parsed.data.email));
+    const user = index ? await store.get<UserRecord>(userKey(index.userId)) : undefined;
+    const code = user && user.status !== "SUSPENDED" ? await otp.issue(resetSubject(user.id)) : null;
+    if (user && code !== null) {
+      void mailer
+        .sendOtp({
+          to: { email: user.email, name: user.name },
+          code,
+          validMinutes: Math.round(config.otp.ttlMs / 60_000),
+          purpose: "reset",
+        })
+        .catch((err: unknown) => {
+          console.error(`could not send the reset code to user ${user.id}: ${err instanceof MailerError ? err.message : String(err)}`);
+        });
+    }
+    res.json({ ok: true, resendAfterSeconds: Math.ceil(config.otp.resendCooldownMs / 1000) });
+  });
+
+  // Sets a new password with the emailed code, and signs every existing session out.
+  app.post("/auth/reset", limitByIp, async (req, res) => {
+    const parsed = resetSchema.safeParse(req.body);
+    if (!parsed.success) return invalid(res, parsed.error);
+    const { email, code, password } = parsed.data;
+    // One answer for every failure, so it does not reveal whether the account exists.
+    const bad = () => res.status(400).json({ error: "incorrect or expired code, check it or request a new one", code: "invalid_code" });
+
+    const index = await store.get<{ userId: string }>(emailIndexKey(email));
+    const user = index ? await store.get<UserRecord>(userKey(index.userId)) : undefined;
+    if (!user || user.status === "SUSPENDED") return bad();
+    if ((await otp.verify(resetSubject(user.id), code)) !== "ok") return bad();
+
+    const passwordHash = await hashPassword(password);
+    // Receiving the code also proves the address, so an unverified account becomes active.
+    await updateRecord<UserRecord>(store, userKey(user.id), (u) =>
+      u.status === "UNVERIFIED"
+        ? { ...u, passwordHash, status: "ACTIVE", emailVerifiedAt: new Date(now()).toISOString() }
+        : { ...u, passwordHash },
+    );
+    await revokeAllSessions(user.id, "password reset");
+    await throttle.clear(email);
+    await otp.clear(resetSubject(user.id));
+    await otp.clear(user.id);
+    res.json({ ok: true });
+  });
+
   app.post("/auth/login", limitByIp, async (req, res) => {
     const parsed = loginSchema.safeParse(req.body);
     if (!parsed.success) return invalid(res, parsed.error);
-    const { email, password, phone } = parsed.data;
+    const { email, password } = parsed.data;
 
     const wait = await throttle.lockedFor(email);
     if (wait > 0) {
@@ -301,14 +358,10 @@ export function createAuthApp({ store, issueAccessToken, verify, mailer, otpSecr
     const user = index ? await store.get<UserRecord>(userKey(index.userId)) : undefined;
     // Always do one password verification, so a missing account costs the same as a wrong password.
     const correct = await verifyPassword(user?.passwordHash ?? (await dummyHash()), password);
-    // The phone number given at sign-up must be given again. An account without one (created before
-    // numbers were collected) signs in without. A wrong or missing number fails exactly like a wrong
-    // password, so it cannot be probed separately, and it counts toward the same lockout.
-    const typed = phone === undefined ? null : normalizePhone(phone);
-    const phoneOk = !user?.phone || (typed !== null && sameHash(typed, user.phone));
-    if (!user || !correct || !phoneOk) {
+    if (!user || !correct) {
+      res.locals.reason = user ? "wrong password" : "no account with that email";
       await throttle.recordFailure(email);
-      return res.status(401).json({ error: "invalid email, password or phone number" });
+      return res.status(401).json({ error: "invalid email or password" });
     }
     if (user.status === "UNVERIFIED") {
       // Only said once the credentials were right, so it does not reveal which emails exist.
@@ -403,8 +456,11 @@ export function createAuthApp({ store, issueAccessToken, verify, mailer, otpSecr
     const role = typeof req.query.role === "string" ? (req.query.role as Role) : undefined;
     const status = typeof req.query.status === "string" ? req.query.status : undefined;
     const cursor = typeof req.query.cursor === "string" && req.query.cursor ? req.query.cursor : undefined;
+    // A sign-up that stopped half way leaves a record no email points to: it cannot be used, so it is not listed.
+    const owners = new Set((await store.list<{ userId: string }>("useremail:")).map((e) => e.value.userId));
     const users = (await store.list<UserRecord>(USER_PREFIX))
       .map((e) => e.value)
+      .filter((u) => owners.has(u.id))
       .filter((u) => (!role || u.role === role) && (!status || u.status === status))
       .sort((a, b) => a.createdAt.localeCompare(b.createdAt) || a.id.localeCompare(b.id));
     const page = paginate(users, (u) => u.id, cursor, limit);
@@ -486,11 +542,19 @@ export async function ensureAdmin(
   phone?: string,
 ): Promise<"created" | "exists"> {
   const normalized = emailSchema.parse(email);
-  passwordSchema.parse(password);
+  adminBootstrapPasswordSchema.parse(password);
   const adminPhone = phone ? phoneSchema.parse(phone) : undefined;
+  // Looked up first, so that a restart writes nothing when the account is there.
+  const fillPhone = async () => {
+    const index = await store.get<{ userId: string }>(emailIndexKey(normalized));
+    if (index && adminPhone) await updateRecord<UserRecord>(store, userKey(index.userId), (u) => (u.phone ? u : { ...u, phone: adminPhone }));
+    return index !== undefined;
+  };
+  if (await fillPhone()) return "exists";
   const t = new Date(now()).toISOString();
   const user: UserRecord = {
-    id: randomUUID(),
+    // Derived from the email, so a retry after a half-finished attempt reuses the same record.
+    id: idFromIdempotencyKey(normalized, "bootstrap-admin"),
     email: normalized,
     name: "Administrator",
     role: "ADMIN",
@@ -502,11 +566,7 @@ export async function ensureAdmin(
   };
   await store.cas(userKey(user.id), null, user);
   if (!(await store.cas(emailIndexKey(normalized), null, { userId: user.id }))) {
-    await store.delete(userKey(user.id));
-    if (adminPhone) {
-      const index = await store.get<{ userId: string }>(emailIndexKey(normalized));
-      if (index) await updateRecord<UserRecord>(store, userKey(index.userId), (u) => (u.phone ? u : { ...u, phone: adminPhone }));
-    }
+    await fillPhone();
     return "exists";
   }
   return "created";

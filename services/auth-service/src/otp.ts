@@ -1,7 +1,7 @@
 import { createHmac, randomInt, timingSafeEqual } from "node:crypto";
 import { otpKey, type KeyValueStore } from "@emergency/shared";
 
-// One-time codes for verifying an email address.
+// One-time codes sent by email: to verify an address at sign-up, and to reset a forgotten password.
 //
 // A six-digit code has only a million values, so it is never stored: only an HMAC of it under a
 // server secret (OTP_SECRET), which an attacker who reads the database cannot reverse offline. Online
@@ -30,7 +30,7 @@ export interface OtpSettings {
 export const DEFAULT_OTP_SETTINGS = {
   ttlMs: 10 * 60_000,
   maxAttempts: 5,
-  resendCooldownMs: 60_000,
+  resendCooldownMs: 20_000,
   maxSendsPerHour: 5,
 };
 

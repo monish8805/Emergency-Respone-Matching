@@ -85,3 +85,15 @@ describe("mixing zone names and coordinates", () => {
     expect(findMatch(request("12.97, 77.59"), [resource({ location: "Zone A" })])).toBeUndefined();
   });
 });
+
+describe("distance by severity", () => {
+  // ~55, ~111 and ~167 km north of the request.
+  const at = (lat: number) => resource({ id: `at-${lat}`, location: `${lat}, 77.59` });
+  const resources = [at(13.47), at(13.97), at(14.47)];
+  const reached = (severity: EmergencyRequest["severity"]) =>
+    rankMatches({ ...request("12.97, 77.59"), severity }, resources).length;
+
+  it("looks further the more severe the request is", () => {
+    expect([reached("LOW"), reached("MEDIUM"), reached("HIGH"), reached("CRITICAL")]).toEqual([0, 1, 2, 3]);
+  });
+});

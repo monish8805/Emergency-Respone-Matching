@@ -12,7 +12,6 @@ data:
   COORDINATOR_URL: "http://coordinator-2.coordinator-peers:3006,http://coordinator-1.coordinator-peers:3006,http://coordinator-0.coordinator-peers:3006"
   HEARTBEAT_TIMEOUT_MS: "6000"
   # Coordinates match within this distance; zone names match exactly.
-  MATCH_RADIUS_KM: "5"
   SWEEP_MS: "15000"
   SWEEP_MIN_AGE_MS: "10000"
   # The shard layout: 3 shards, each with three pods. A write or read needs 2 of the 3 (a majority).

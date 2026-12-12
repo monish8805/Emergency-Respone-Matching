@@ -27,6 +27,11 @@ export interface EmergencyRequest {
   severity?: Severity; // missing = MEDIUM
   quantity?: number; // units needed, missing = 1
   peopleAffected?: number | null;
+  // Set when a request was split because no resource could cover it (see split.ts): what was first
+  // asked for, the part still to be created, and the request this one was split from.
+  requestedQuantity?: number;
+  remainder?: { id: string; quantity: number };
+  splitFrom?: string;
   // Resources a provider turned down for this request; the matcher never offers them again.
   declinedResourceIds?: string[];
 }
@@ -37,7 +42,9 @@ export interface Resource {
   location: string;
   availability: boolean;
   status: ResourceStatus;
-  // Set while the resource is claimed, so a half-finished assignment can be completed or undone.
+  // Units held by each request (see units.ts).
+  claims?: Record<string, number>;
+  // One of the requests holding units, or null. Kept for records and callers that predate claims.
   assignedRequestId?: string | null;
   // The RESOURCE_PROVIDER user who registered it. Missing: only an ADMIN can modify it.
   providerId?: string | null;

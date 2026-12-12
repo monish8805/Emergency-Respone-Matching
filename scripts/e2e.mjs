@@ -337,19 +337,19 @@ test("3b. distance matching: nearest resource within the radius wins, zone names
   const at = (dLat) => `${(lat + dLat).toFixed(5)}, 70.00000`; // 0.01 degrees of latitude is about 1.1 km
   const near = await newResource("food", at(0.0045)); // ~0.5 km
   const mid = await newResource("food", at(0.027)); // ~3 km
-  const far = await newResource("food", at(0.5)); // ~55 km
+  const far = await newResource("food", at(2)); // ~220 km, beyond every severity's distance
   const req = await newRequest("food", at(0));
   const done = await waitAssigned(req.body.id);
-  assert(done.resourceId === near.body.id, "nearest resource chosen over the 3 km and 55 km ones");
+  assert(done.resourceId === near.body.id, "nearest resource chosen over the 3 km and 220 km ones");
   assert(done.distanceKm > 0.3 && done.distanceKm < 0.7, `distance recorded (${done.distanceKm} km)`);
 
   const second = await newRequest("food", at(0));
   const done2 = await waitAssigned(second.body.id);
-  assert(done2.resourceId === mid.body.id, "next request gets the next-nearest within 5 km");
+  assert(done2.resourceId === mid.body.id, "next request gets the next-nearest in range");
 
   const third = await newRequest("food", at(0));
   await sleep(5000);
-  assert((await getRequest(third.body.id)).status === "PENDING", "request stays PENDING when only a 55 km resource is left");
+  assert((await getRequest(third.body.id)).status === "PENDING", "request stays PENDING when only a 220 km resource is left");
   assert(far.status === 201, "far resource exists but is out of range");
 
   const zone = `zone-${run}`;

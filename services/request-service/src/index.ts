@@ -7,6 +7,7 @@ import {
   loadPublicKey,
 } from "@emergency/shared";
 import { createRequestApp } from "./app";
+import { clusterSnapshot } from "./cluster";
 
 const port = Number(process.env.PORT ?? 3005);
 const coordinatorUrl = process.env.COORDINATOR_URL ?? "http://localhost:3006";
@@ -40,6 +41,7 @@ const app = createRequestApp({
   publishMatch: (requestId) => publisher.publish({ requestId }),
   checkRabbit: () => publisher.check(),
   coordinatorHealth: () => store.health(),
+  cluster: () => clusterSnapshot(coordinatorUrl.split(",").map((u) => u.trim()).filter(Boolean), store, () => publisher.depths()),
   // Optional: ZONES="Zone A,Zone B" refuses any other zone name (coordinates are always accepted).
   zones: (process.env.ZONES ?? "").split(",").map((z) => z.trim()).filter(Boolean),
 });

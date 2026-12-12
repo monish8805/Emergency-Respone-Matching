@@ -132,14 +132,21 @@ describe("changing the status of an assigned resource", () => {
     expect(await processMatch(other.id, ctx.store)).toBe("no-match");
   });
 
-  it("rematches the request once the resource is available again", async () => {
+  it("rematches the request once a withdrawn resource is offered again", async () => {
+    const ctx = setup();
+    const { resource, req } = await assignedPair(ctx);
+    await request(ctx.app).put(`/resources/${resource.id}/status`).send({ status: "UNAVAILABLE" }).expect(200);
+    await request(ctx.app).put(`/resources/${resource.id}/status`).send({ status: "AVAILABLE" }).expect(200);
+    expect(await processMatch(req.id, ctx.store)).toBe("assigned");
+    expect(await getResource(ctx, resource.id)).toMatchObject({ status: "ASSIGNED", assignedRequestId: req.id });
+  });
+
+  it("keeps held units when the resource is offered again", async () => {
     const ctx = setup();
     const { resource, req } = await assignedPair(ctx);
     await request(ctx.app).put(`/resources/${resource.id}/status`).send({ status: "AVAILABLE" }).expect(200);
-    expect((await getRequest(ctx, req.id))!.status).toBe("PENDING");
-    expect(await processMatch(req.id, ctx.store)).toBe("assigned");
     expect(await getRequest(ctx, req.id)).toMatchObject({ status: "ASSIGNED", resourceId: resource.id });
-    expect(await getResource(ctx, resource.id)).toMatchObject({ status: "ASSIGNED", assignedRequestId: req.id });
+    expect(await getResource(ctx, resource.id)).toMatchObject({ status: "ASSIGNED", available: 0 });
   });
 
   it("also returns an in-progress request to PENDING", async () => {
@@ -167,11 +174,10 @@ describe("changing the status of an assigned resource", () => {
     expect(res.body.releasedRequestId).toBeUndefined();
   });
 
-  it("keeps the claim when a resource is set to ASSIGNED again", async () => {
+  it("refuses to set ASSIGNED by hand", async () => {
     const ctx = setup();
     const { resource, req } = await assignedPair(ctx);
-    await request(ctx.app).put(`/resources/${resource.id}/status`).send({ status: "ASSIGNED" }).expect(200);
+    await request(ctx.app).put(`/resources/${resource.id}/status`).send({ status: "ASSIGNED" }).expect(400);
     expect(await getRequest(ctx, req.id)).toMatchObject({ status: "ASSIGNED", resourceId: resource.id });
-    expect((await getResource(ctx, resource.id))!.assignedRequestId).toBe(req.id);
   });
 });

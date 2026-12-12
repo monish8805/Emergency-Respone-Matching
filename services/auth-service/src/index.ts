@@ -1,6 +1,7 @@
 import { CoordinatorStore, DEFAULT_TOKEN_SETTINGS, createSessionCheck, createVerifier, loadPrivateKey, loadPublicKey, signAccessToken } from "@emergency/shared";
 import { createAuthApp, ensureAdmin } from "./app";
-import { BrevoMailer, ConsoleMailer, type Mailer } from "./mailer";
+import { BrevoMailer, ConsoleMailer, type Mailer, type NoticeMailer } from "./mailer";
+import { sendNotices } from "./notices";
 
 const port = Number(process.env.PORT ?? 3008);
 const coordinatorUrl = process.env.COORDINATOR_URL ?? "http://localhost:3006";
@@ -26,7 +27,7 @@ if (!otpSecret || otpSecret.length < 32) {
 // How the code is delivered. "brevo" is the real thing and the default; "console" only prints the code
 // to this service's log, for development, and has to be asked for by name.
 const provider = process.env.EMAIL_PROVIDER ?? "brevo";
-let mailer: Mailer;
+let mailer: Mailer & NoticeMailer;
 if (provider === "console") {
   console.warn("EMAIL_PROVIDER=console: verification codes are written to this log and NOT emailed. Do not use this in production.");
   mailer = new ConsoleMailer();
@@ -69,7 +70,7 @@ if (adminEmail && adminPassword) {
         return;
       } catch (err) {
         if (err instanceof Error && err.name === "ZodError") {
-          console.error(`ADMIN_EMAIL / ADMIN_PASSWORD are not valid (password needs 10+ characters): ${err.message}`);
+          console.error(`ADMIN_EMAIL / ADMIN_PASSWORD are not valid (password needs 6+ characters): ${err.message}`);
           return;
         }
         await new Promise((r) => setTimeout(r, 2000));
@@ -78,6 +79,21 @@ if (adminEmail && adminPassword) {
     console.error("could not create the admin account: storage never became reachable");
   })();
 }
+
+// Assignment emails (see notices.ts).
+const appUrl = process.env.APP_URL ?? "http://localhost:3000";
+let notifying = false;
+setInterval(async () => {
+  if (notifying) return;
+  notifying = true;
+  try {
+    await sendNotices(store, mailer, appUrl);
+  } catch (err) {
+    console.error(`could not check for assignment emails: ${String(err)}`);
+  } finally {
+    notifying = false;
+  }
+}, 5000).unref();
 
 const server = app.listen(port, () => console.log(`auth service on :${port}`));
 for (const signal of ["SIGTERM", "SIGINT"] as const) {

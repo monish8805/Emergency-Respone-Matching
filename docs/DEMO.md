@@ -60,3 +60,12 @@ In the UI, sign in as the admin to see system health, or register a requester an
 ## Limitations to mention honestly
 
 See the Limitations section of the README. In short: one active coordinator (about 3-4 seconds of 503 while a standby is elected), a shard with two of its three nodes down is unavailable until one returns (no data is lost), and matching is exact on type and location text.
+
+## Live view
+
+Sign in as the admin and keep **Live system** (`/system`) open while you run these:
+
+1. `docker compose stop storage-s0-a`: the node turns DOWN; its shard still serves with 2 of 3.
+2. `docker compose start storage-s0-a`: it shows SYNCING, then UP.
+3. `docker compose stop coordinator-3` (the leader): another coordinator becomes leader with a higher epoch.
+4. `docker compose start coordinator-3`: it takes leadership back.

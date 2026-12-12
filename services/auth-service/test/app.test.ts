@@ -454,7 +454,7 @@ describe("email verification (one-time code)", () => {
     await verifyEmail(ctx, "nobody@example.org", "abcdef").expect(400);
   });
 
-  it("limits resends: 60 seconds apart and five an hour, and never reveals which emails exist", async () => {
+  it("limits resends: 20 seconds apart and five an hour, and never reveals which emails exist", async () => {
     const ctx = setup();
     await register(ctx, "bea@example.org").expect(201);
     const resend = (email: string) => request(ctx.app).post("/auth/resend").send({ email }).expect(200);
@@ -495,37 +495,72 @@ describe("email verification (one-time code)", () => {
   });
 });
 
+describe("forgotten password", () => {
+  const NEW_PASSWORD = "a brand new password";
+  const forgot = (ctx: Ctx, email: string) => request(ctx.app).post("/auth/forgot").send({ email }).expect(200);
+  const reset = (ctx: Ctx, email: string, code: string, password = NEW_PASSWORD) =>
+    request(ctx.app).post("/auth/reset").send({ email, code, password });
+
+  it("sets a new password with the emailed code and ends existing sessions", async () => {
+    const ctx = setup();
+    const user = await signedIn(ctx, "ria@example.org");
+    await forgot(ctx, "ria@example.org");
+    expect(ctx.mailer.sent.at(-1)!.purpose).toBe("reset");
+    const code = ctx.mailer.lastCode("ria@example.org")!;
+    await reset(ctx, "ria@example.org", code).expect(200);
+    await login(ctx, "ria@example.org").expect(401);
+    await login(ctx, "ria@example.org", NEW_PASSWORD).expect(200);
+    await refresh(ctx, user.refreshToken).expect(401);
+    await reset(ctx, "ria@example.org", code).expect(400); // a code works once
+  });
+
+  it("answers the same for unknown emails and for wrong codes", async () => {
+    const ctx = setup();
+    await signedIn(ctx, "sam@example.org");
+    const known = await forgot(ctx, "sam@example.org");
+    const unknown = await forgot(ctx, "ghost@example.org");
+    expect(known.body).toEqual(unknown.body);
+    expect(ctx.mailer.sent.some((m) => m.to.email === "ghost@example.org")).toBe(false);
+    const code = ctx.mailer.lastCode("sam@example.org")!;
+    const wrong = code === "000000" ? "111111" : "000000";
+    const a = await reset(ctx, "sam@example.org", wrong).expect(400);
+    const b = await reset(ctx, "ghost@example.org", wrong).expect(400);
+    expect(a.body).toEqual(b.body);
+  });
+
+  it("does not accept a sign-up code as a reset code, or the reverse", async () => {
+    const ctx = setup();
+    await register(ctx, "tia@example.org").expect(201);
+    const signUpCode = ctx.mailer.lastCode("tia@example.org")!;
+    await forgot(ctx, "tia@example.org");
+    const resetCode = ctx.mailer.lastCode("tia@example.org")!;
+    if (signUpCode !== resetCode) {
+      await reset(ctx, "tia@example.org", signUpCode).expect(400);
+      await verifyEmail(ctx, "tia@example.org", resetCode).expect(400);
+    }
+    await reset(ctx, "tia@example.org", resetCode).expect(200);
+    await login(ctx, "tia@example.org", NEW_PASSWORD).expect(200); // the address is proven too
+  });
+
+  it("allows another code after 20 seconds, not before", async () => {
+    const ctx = setup();
+    await signedIn(ctx, "uma@example.org");
+    const before = ctx.mailer.sent.length;
+    await forgot(ctx, "uma@example.org");
+    ctx.advance(19_000);
+    await forgot(ctx, "uma@example.org");
+    expect(ctx.mailer.sent).toHaveLength(before + 1);
+    ctx.advance(2_000);
+    await forgot(ctx, "uma@example.org");
+    expect(ctx.mailer.sent).toHaveLength(before + 2);
+  });
+});
+
 describe("phone number at sign-in", () => {
-  it("must be typed at every sign-in, in any common format", async () => {
+  it("is not asked for", async () => {
     const ctx = setup();
     await signedIn(ctx, "fay@example.org");
-    await login(ctx, "fay@example.org", PASSWORD, "+91 98765-43210").expect(200);
-    await login(ctx, "fay@example.org", PASSWORD, "+91 (98765) 43210").expect(200);
-  });
-
-  it("fails like a wrong password when the number is wrong or missing, and counts toward the lockout", async () => {
-    const ctx = setup({ maxFailures: 3 });
-    await signedIn(ctx, "gus@example.org");
-    const wrongPassword = await login(ctx, "gus@example.org", "wrong password!!").expect(401);
-    const wrongPhone = await login(ctx, "gus@example.org", PASSWORD, "+919876543211").expect(401);
-    const noPhone = await login(ctx, "gus@example.org", PASSWORD, null).expect(401);
-    expect(wrongPhone.body).toEqual(wrongPassword.body);
-    expect(noPhone.body).toEqual(wrongPassword.body);
-    await login(ctx, "gus@example.org").expect(429); // three failures locked it, even for the right details
-  });
-
-  it("is not requested from accounts that have no number (created before numbers were collected)", async () => {
-    const ctx = setup();
-    await ensureAdmin(ctx.store, "old@example.org", "old admin password");
-    await login(ctx, "old@example.org", "old admin password", null).expect(200);
-  });
-
-  it("is filled in for the bootstrap admin when ADMIN_PHONE is set later", async () => {
-    const ctx = setup();
-    await ensureAdmin(ctx.store, "boss@example.org", "boss password 123");
-    expect(await ensureAdmin(ctx.store, "boss@example.org", "boss password 123", Date.now, "+15550100200")).toBe("exists");
-    await login(ctx, "boss@example.org", "boss password 123", "+15550100200").expect(200);
-    await login(ctx, "boss@example.org", "boss password 123", "+15550100299").expect(401);
+    await login(ctx, "fay@example.org", PASSWORD, null).expect(200);
   });
 });
 
