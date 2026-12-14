@@ -14,11 +14,13 @@ export interface CoordinatorOptions {
   onStaleEpoch?: (newer: number) => void;
   // Extra information for /health (the election state).
   describe?: () => Record<string, unknown>;
+  // Shards elect a primary: writes go to it, and it replicates them (storage-node/src/replication.ts).
+  shardElection?: boolean;
 }
 
 export function createCoordinatorApp(
   registry: NodeRegistry,
-  { isLeader = () => true, epoch = () => undefined, onStaleEpoch, describe }: CoordinatorOptions = {},
+  { isLeader = () => true, epoch = () => undefined, onStaleEpoch, describe, shardElection = false }: CoordinatorOptions = {},
 ) {
   const app = express();
   app.use(express.json({ limit: "1mb" }));
@@ -143,6 +145,14 @@ export function createCoordinatorApp(
     let minimum = atLeast;
     for (let attempt = 0; attempt < 3; attempt++) {
       const version = nextVersion(minimum);
+      if (shardElection) {
+        const reply = await writeThroughPrimary(shard, key, value, version);
+        if (!reply) return { ok: false, replicas: 0, version: lastVersion };
+        if (reply.applied !== false) return { ok: true, replicas: reply.replicas ?? 0, version };
+        console.warn(`write to ${key} was older than stored version ${reply.version}, retrying above it`);
+        minimum = Number(reply.version) + 1;
+        continue;
+      }
       const results = await Promise.all(
         targets.map((n) =>
           call(n, "PUT", `/internal/data/${encodeURIComponent(key)}`, value, { "x-version": String(version) }),
@@ -164,6 +174,47 @@ export function createCoordinatorApp(
       minimum = newest + 1;
     }
     return { ok: false, replicas: 0, version: lastVersion };
+  }
+
+  // Sends a write to the shard's primary. The primary last reported by heartbeat is tried first;
+  // a node that is not the primary answers 421 and may name the one that is. Null means the write
+  // did not reach a majority, including while the shard is still electing a primary.
+  async function writeThroughPrimary(
+    shard: number,
+    key: string,
+    value: unknown,
+    version: number,
+  ): Promise<{ applied?: boolean; version?: number; replicas?: number } | null> {
+    const nodes = registry.writeNodes(shard);
+    const known = registry.primaryOf(shard);
+    const queue = [...nodes].sort((a, b) => Number(b.id === known) - Number(a.id === known));
+    const tried = new Set<string>();
+    while (queue.length > 0) {
+      const node = queue.shift()!;
+      if (tried.has(node.id)) continue;
+      tried.add(node.id);
+      const r = await call(node, "PUT", `/internal/replicate/${encodeURIComponent(key)}`, value, {
+        "x-version": String(version),
+        // Who to replicate to: the nodes the coordinator believes are alive, as without a primary.
+        "x-replicas": nodes.map((n) => n.id).join(","),
+      });
+      if (!r) continue; // unreachable (now marked down), or this coordinator was fenced off
+      const body = (await r.json().catch(() => ({}))) as {
+        applied?: boolean;
+        version?: number;
+        replicas?: number;
+        primary?: string | null;
+        failed?: string[];
+      };
+      // Replicas the primary could not write to are reconciled when they next heartbeat.
+      for (const id of body.failed ?? []) registry.markDown(id);
+      if (r.ok) return body;
+      if (r.status !== 421) return null;
+      const hinted = nodes.find((n) => n.id === body.primary);
+      if (hinted) queue.unshift(hinted);
+    }
+    console.warn(`shard ${shard} has no primary to write ${key}`);
+    return null;
   }
 
   // ---- resync ----
@@ -254,6 +305,7 @@ export function createCoordinatorApp(
       res.status(404).json({ error: "unknown node" });
       return;
     }
+    if (typeof req.body?.primary === "boolean") registry.reportRole(id, req.body.primary, Number(req.body.term) || 0);
     if (recovered) {
       const node = registry.get(id);
       if (node && !syncing.has(id)) {
@@ -368,6 +420,7 @@ export function createCoordinatorApp(
       live: registry.liveNodes(shard).length,
       total: nodes.filter((n) => n.shard === shard).length,
       quorum: registry.quorum(shard),
+      ...(shardElection ? { primary: registry.primaryOf(shard) ?? null } : {}),
     }));
     res.json({ ok: shards.every((s) => s.live >= s.quorum), leader: isLeader(), election: describe?.(), nodes, shards });
   });

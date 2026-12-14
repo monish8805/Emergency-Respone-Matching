@@ -10,6 +10,8 @@ interface NodeState {
   lastSeen: number;
   status: NodeStatus;
   bootId?: string;
+  // Set while the node says it is its shard's primary.
+  primaryTerm?: number;
 }
 
 // Tracks which storage nodes are alive, based on heartbeats.
@@ -68,6 +70,7 @@ export class NodeRegistry {
       s.status = "syncing";
       s.lastSeen = t;
       s.bootId = undefined;
+      s.primaryTerm = undefined;
     }
   }
 
@@ -98,6 +101,22 @@ export class NodeRegistry {
     s.lastSeen = this.now();
     s.bootId = bootId ?? s.bootId;
     return { known: true, recovered: s.status === "syncing", status: s.status };
+  }
+
+  // What a node's heartbeat says about its role in the shard.
+  reportRole(id: string, primary: boolean, term: number): void {
+    const s = this.nodes.get(id);
+    if (s) s.primaryTerm = primary ? term : undefined;
+  }
+
+  // The live node that claims to be primary with the highest term.
+  primaryOf(shard: number): string | undefined {
+    let best: NodeState | undefined;
+    for (const s of this.nodes.values()) {
+      if (s.config.shard !== shard || s.status === "down" || s.primaryTerm === undefined) continue;
+      if (!best || s.primaryTerm > best.primaryTerm!) best = s;
+    }
+    return best?.config.id;
   }
 
   bootIdOf(id: string): string | undefined {
