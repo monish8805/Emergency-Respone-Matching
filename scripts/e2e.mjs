@@ -527,6 +527,29 @@ test("9. replica recovery: restarted node catches up with writes it missed", asy
   console.log(`      ${victim} holds all ${peer.size} keys, same versions as its peer`);
 });
 
+test("9a. shard primary: killing it elects a new one and writes continue", async () => {
+  // Compose only, like 9b: Kubernetes brings the pod back before the change can be observed.
+  if (MODE !== "compose") return "skipped";
+  const primaryOf = async (shard) => (await system()).coordinator.shards.find((s) => s.shard === shard)?.primary;
+  const before = await waitFor("shard 0 has a primary", () => primaryOf(0), 20000);
+  const victim = `storage-${before}`;
+  platform.kill(victim);
+  const after = await waitFor("a new primary", async () => {
+    const now = await primaryOf(0);
+    return now && now !== before ? now : null;
+  }, 20000, 500);
+  console.log(`      primary of shard 0: ${before} -> ${after}`);
+  // Requests hash to random shards, so twelve of them reach shard 0 too.
+  for (let i = 0; i < 12; i++) {
+    const r = await newRequest("water", `new-primary-${run}-${i}`);
+    assert(r.status === 201, `write ${i} accepted under the new primary (got ${r.status})`);
+  }
+  platform.recover(victim);
+  platform.waitReady(victim);
+  await waitAllNodesUp();
+  await waitFor(`${before} is primary again`, async () => (await primaryOf(0)) === before, 30000, 500);
+});
+
 test("9b. quorum: with two of three nodes of a shard down, writes are refused instead of stored", async () => {
   // Compose only: Kubernetes recreates a killed pod within seconds, so the outage is too short to observe.
   if (MODE !== "compose") return "skipped";
