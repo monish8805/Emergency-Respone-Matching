@@ -1,0 +1,112 @@
+pipeline {
+    agent any
+
+    triggers {
+        // Ask GitHub for new commits about every 2 minutes.
+        // With a webhook (ngrok), replace this line with: githubPush()
+        pollSCM('* * * * *')
+    }
+
+    options {
+        disableConcurrentBuilds()
+        timestamps()
+        timeout(time: 30, unit: 'MINUTES')
+    }
+
+    environment {
+        // ID of the Docker Hub "Username with password" credential in Jenkins.
+        DOCKERHUB = credentials('dockerhub-creds')
+        RABBIT = "rabbitmq-ci-${BUILD_NUMBER}"
+    }
+
+    stages {
+        stage('Checkout') {
+            steps {
+                checkout scm
+            }
+        }
+
+        stage('Install') {
+            steps {
+                sh 'npm ci'
+            }
+        }
+
+        stage('Typecheck') {
+            steps {
+                sh 'npm run typecheck'
+            }
+        }
+
+        stage('Test') {
+            steps {
+                // A throwaway broker on a random local port, so the live RabbitMQ tests run too.
+                sh '''
+                    docker run -d --name "$RABBIT" -p 127.0.0.1::5672 rabbitmq:3.13
+                    # Wait by reading the log: running rabbitmq tools inside the container
+                    # while it is still starting can crash the broker.
+                    for i in $(seq 1 45); do
+                        docker logs "$RABBIT" 2>&1 | grep -q "Server startup complete" && break
+                        sleep 2
+                    done
+                    PORT=$(docker port "$RABBIT" 5672/tcp | cut -d: -f2)
+                    RABBITMQ_URL="amqp://localhost:$PORT" npm test
+                '''
+            }
+            post {
+                always {
+                    sh 'docker rm -f "$RABBIT" || true'
+                }
+            }
+        }
+
+        stage('Security audit') {
+            steps {
+                // Reports problems without failing the build.
+                catchError(buildResult: 'SUCCESS', stageResult: 'UNSTABLE') {
+                    sh 'npm audit --audit-level=high'
+                }
+            }
+        }
+
+        stage('Build images') {
+            steps {
+                sh '''
+                    for svc in coordinator storage-node request-service matching-service auth-service; do
+                        docker build -t "$DOCKERHUB_USR/emergency-$svc:$BUILD_NUMBER" \
+                                     -t "$DOCKERHUB_USR/emergency-$svc:latest" \
+                                     -f "services/$svc/Dockerfile" .
+                    done
+                    docker build -t "$DOCKERHUB_USR/emergency-web:$BUILD_NUMBER" \
+                                 -t "$DOCKERHUB_USR/emergency-web:latest" web
+                '''
+            }
+        }
+
+        stage('Push images') {
+            steps {
+                sh '''
+                    echo "$DOCKERHUB_PSW" | docker login -u "$DOCKERHUB_USR" --password-stdin
+                    for name in coordinator storage-node request-service matching-service auth-service web; do
+                        docker push "$DOCKERHUB_USR/emergency-$name:$BUILD_NUMBER"
+                        docker push "$DOCKERHUB_USR/emergency-$name:latest"
+                    done
+                '''
+            }
+            post {
+                always {
+                    sh 'docker logout || true'
+                }
+            }
+        }
+    }
+
+    post {
+        success {
+            echo "Build ${BUILD_NUMBER} passed."
+        }
+        failure {
+            echo "Build ${BUILD_NUMBER} failed. Check the stage that is marked red."
+        }
+    }
+}
