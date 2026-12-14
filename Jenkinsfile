@@ -99,6 +99,13 @@ pipeline {
                 }
             }
         }
+
+        stage('Deploy to Kubernetes') {
+            steps {
+                // Ansible deploys the images pushed above to minikube.
+                sh 'ansible-playbook ansible/deploy.yml -e dockerhub_user="$DOCKERHUB_USR" -e image_tag="$BUILD_NUMBER"'
+            }
+        }
     }
 
     post {
