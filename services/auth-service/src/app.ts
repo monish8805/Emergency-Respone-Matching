@@ -28,7 +28,7 @@ import {
   type SessionRecord,
   type TokenVerifier,
   type UserRecord,
-  logErrors,
+  logRequests,
   idFromIdempotencyKey,
 } from "@emergency/shared";
 import { dummyHash, hashPassword, verifyPassword } from "./passwords";
@@ -131,7 +131,7 @@ export function createAuthApp({ store, issueAccessToken, verify, mailer, otpSecr
   const trust = process.env.TRUST_PROXY;
   if (trust !== undefined) app.set("trust proxy", /^\d+$/.test(trust) ? Number(trust) : trust);
   app.disable("x-powered-by");
-  app.use(logErrors("auth"));
+  app.use(logRequests("auth"));
   app.use(express.json({ limit: "10kb" }));
 
   const invalid = (res: express.Response, error: z.ZodError) =>

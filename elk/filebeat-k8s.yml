@@ -1,0 +1,9 @@
+# Kubernetes: ship the logs of every container in the "emergency" namespace to Logstash.
+# The files are named <pod>_<namespace>_<container>-<id>.log, so log.file.path tells which pod spoke.
+filebeat.inputs:
+  - type: container
+    paths: ["/var/log/containers/*_emergency_*.log"]
+    symlinks: true
+
+output.logstash:
+  hosts: ["logstash:5044"]

@@ -374,7 +374,52 @@ services:
       retries: 10
       start_period: 10s
 
+  # Logging (ELK), started only with: docker compose --profile elk up -d --build
+  # Filebeat reads the container logs -> Logstash parses them -> Elasticsearch stores them -> Kibana.
+  elasticsearch:
+    <<: *service
+    profiles: [elk]
+    image: docker.elastic.co/elasticsearch/elasticsearch:8.17.0
+    environment:
+      discovery.type: single-node
+      xpack.security.enabled: "false"   # demo only: no login, so the port stays on localhost
+      ES_JAVA_OPTS: "-Xms512m -Xmx512m"
+    ports:
+      - "127.0.0.1:9200:9200"
+    volumes:
+      - es-data:/usr/share/elasticsearch/data
+
+  logstash:
+    <<: *service
+    profiles: [elk]
+    image: docker.elastic.co/logstash/logstash:8.17.0
+    environment:
+      LS_JAVA_OPTS: "-Xms256m -Xmx256m"
+    volumes:
+      - ./elk/logstash.conf:/usr/share/logstash/pipeline/logstash.conf:ro
+
+  kibana:
+    <<: *service
+    profiles: [elk]
+    image: docker.elastic.co/kibana/kibana:8.17.0
+    environment:
+      ELASTICSEARCH_HOSTS: "http://elasticsearch:9200"
+    ports:
+      - "127.0.0.1:5601:5601"
+
+  filebeat:
+    <<: *service
+    profiles: [elk]
+    image: docker.elastic.co/beats/filebeat:8.17.0
+    user: root
+    command: ["-e", "--strict.perms=false"]
+    volumes:
+      - ./elk/filebeat.yml:/usr/share/filebeat/filebeat.yml:ro
+      - /var/lib/docker/containers:/var/lib/docker/containers:ro
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+
 volumes:
+  es-data:
   rabbitmq-data:
   data-s0-a:
   data-s0-b:
