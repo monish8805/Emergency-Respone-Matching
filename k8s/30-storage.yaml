@@ -50,6 +50,9 @@ spec:
             - name: NODE_ID
               valueFrom: {fieldRef: {fieldPath: metadata.name}}
             - {name: SHARD, value: "0"}
+            # The three nodes of this shard; they elect a primary (the last one listed wins).
+            - name: SHARD_PEERS
+              value: '[{"id":"storage-s0-0","url":"http://storage-s0-0.storage-s0:4000"},{"id":"storage-s0-1","url":"http://storage-s0-1.storage-s0:4000"},{"id":"storage-s0-2","url":"http://storage-s0-2.storage-s0:4000"}]'
             - {name: PORT, value: "4000"}
             - {name: DATA_DIR, value: /data}
             - name: MONGODB_URI   # optional: from `kubectl create secret generic mongodb-credentials --from-literal=uri=...`
@@ -136,6 +139,9 @@ spec:
             - name: NODE_ID
               valueFrom: {fieldRef: {fieldPath: metadata.name}}
             - {name: SHARD, value: "1"}
+            # The three nodes of this shard; they elect a primary (the last one listed wins).
+            - name: SHARD_PEERS
+              value: '[{"id":"storage-s1-0","url":"http://storage-s1-0.storage-s1:4000"},{"id":"storage-s1-1","url":"http://storage-s1-1.storage-s1:4000"},{"id":"storage-s1-2","url":"http://storage-s1-2.storage-s1:4000"}]'
             - {name: PORT, value: "4000"}
             - {name: DATA_DIR, value: /data}
             - name: MONGODB_URI   # optional: from `kubectl create secret generic mongodb-credentials --from-literal=uri=...`
@@ -222,6 +228,9 @@ spec:
             - name: NODE_ID
               valueFrom: {fieldRef: {fieldPath: metadata.name}}
             - {name: SHARD, value: "2"}
+            # The three nodes of this shard; they elect a primary (the last one listed wins).
+            - name: SHARD_PEERS
+              value: '[{"id":"storage-s2-0","url":"http://storage-s2-0.storage-s2:4000"},{"id":"storage-s2-1","url":"http://storage-s2-1.storage-s2:4000"},{"id":"storage-s2-2","url":"http://storage-s2-2.storage-s2:4000"}]'
             - {name: PORT, value: "4000"}
             - {name: DATA_DIR, value: /data}
             - name: MONGODB_URI   # optional: from `kubectl create secret generic mongodb-credentials --from-literal=uri=...`

@@ -11,6 +11,8 @@ data:
   # storage nodes can heartbeat to all of them. Highest priority first: it is the usual leader.
   COORDINATOR_URL: "http://coordinator-2.coordinator-peers:3006,http://coordinator-1.coordinator-peers:3006,http://coordinator-0.coordinator-peers:3006"
   HEARTBEAT_TIMEOUT_MS: "6000"
+  # Each shard elects a primary; the coordinator sends writes to it.
+  SHARD_ELECTION: "true"
   # Coordinates match within this distance; zone names match exactly.
   SWEEP_MS: "15000"
   SWEEP_MIN_AGE_MS: "10000"

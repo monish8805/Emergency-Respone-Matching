@@ -69,7 +69,8 @@ spec:
         - podSelector: {matchLabels: {app: web}}
       ports: [{port: 3008}]
 ---
-# Storage nodes accept connections from the coordinator only.
+# Storage nodes accept connections from the coordinator, and from each other (the nodes of a shard
+# elect a primary, which forwards writes to the other two).
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
@@ -82,6 +83,7 @@ spec:
   ingress:
     - from:
         - podSelector: {matchLabels: {app: coordinator}}
+        - podSelector: {matchLabels: {app: storage}}
       ports: [{port: 4000}]
 ---
 # RabbitMQ is used by the request and matching services. Its management port (15672) is not opened.
