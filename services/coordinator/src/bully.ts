@@ -50,6 +50,8 @@ export interface BullyOptions {
   victoryWaitMs?: number;
   now?: () => number;
   onChange?: (leader: boolean) => void;
+  // What is electing, for log messages: "coordinator" (default) or "storage node".
+  role?: string;
   log?: (message: string) => void;
 }
 
@@ -76,16 +78,18 @@ export class BullyElector {
   private readonly leaderTimeoutMs: number;
   private readonly victoryWaitMs: number;
   private readonly log: (message: string) => void;
+  private readonly role: string;
 
   constructor(private readonly options: BullyOptions) {
     if (!options.peers.some((p) => p.id === options.id)) {
-      throw new Error(`coordinator ${options.id} is not in the peer list`);
+      throw new Error(`${options.role ?? "coordinator"} ${options.id} is not in the peer list`);
     }
     this.now = options.now ?? Date.now;
     this.heartbeatMs = options.heartbeatMs ?? 1000;
     this.leaderTimeoutMs = options.leaderTimeoutMs ?? 3500;
     this.victoryWaitMs = options.victoryWaitMs ?? 4000;
     this.log = options.log ?? ((m) => console.log(m));
+    this.role = options.role ?? "coordinator";
   }
 
   private priorityOf(id: string): number {
@@ -122,7 +126,7 @@ export class BullyElector {
   private setLeader(value: boolean) {
     if (this.leader === value) return;
     this.leader = value;
-    this.log(`coordinator ${this.options.id} is ${value ? `now the leader (epoch ${this.epoch})` : "no longer the leader"}`);
+    this.log(`${this.role} ${this.options.id} is ${value ? `now the leader (epoch ${this.epoch})` : "no longer the leader"}`);
     this.options.onChange?.(value);
   }
 
@@ -138,7 +142,7 @@ export class BullyElector {
   private async runElection(): Promise<void> {
     const { id, transport } = this.options;
     const higher = this.others().filter((p) => this.priorityOf(p.id) > this.myPriority);
-    this.log(`coordinator ${id} starts an election (asking ${higher.map((p) => p.id).join(", ") || "nobody"})`);
+    this.log(`${this.role} ${id} starts an election (asking ${higher.map((p) => p.id).join(", ") || "nobody"})`);
     const answers = await Promise.all(higher.map((p) => transport.election(p, id).catch(() => false)));
     if (answers.some(Boolean)) {
       // Someone stronger is alive and will win. Wait for its announcement; tick() retries if it never comes.
@@ -150,7 +154,7 @@ export class BullyElector {
     const heardBefore = this.announcementsHeard;
     const epoch = await this.options.claimEpoch(this.epoch + 1);
     if (epoch === null) {
-      this.log(`coordinator ${id} won the election but could not claim an epoch from the storage nodes; retrying`);
+      this.log(`${this.role} ${id} won the election but could not claim an epoch from the storage nodes; retrying`);
       return;
     }
     // A higher coordinator may have come up and announced itself while we were claiming. (A leader
@@ -208,7 +212,7 @@ export class BullyElector {
       return;
     }
     this.epoch = newerEpoch;
-    this.log(`coordinator ${this.options.id} was fenced off by epoch ${newerEpoch}, stepping down`);
+    this.log(`${this.role} ${this.options.id} was fenced off by epoch ${newerEpoch}, stepping down`);
     this.leaderId = null;
     this.lastHeard = 0;
     this.setLeader(false);
@@ -223,7 +227,7 @@ export class BullyElector {
     const t = this.now();
     if (t < this.waitUntil) return;
     if (this.leaderId === null || t - this.lastHeard > this.leaderTimeoutMs) {
-      if (this.leaderId !== null) this.log(`coordinator ${this.options.id} lost contact with leader ${this.leaderId}`);
+      if (this.leaderId !== null) this.log(`${this.role} ${this.options.id} lost contact with leader ${this.leaderId}`);
       this.leaderId = null;
       void this.startElection();
     }

@@ -141,6 +141,8 @@ input.code { font-size: 1.5rem; letter-spacing: 8px; text-align: center; }
 .node.up { border-color: #7fb083; }
 .node.leader { border-color: var(--red); background: var(--red); color: var(--white); min-width: 180px; }
 .node.leader span { color: var(--white); }
+.node.primary { border-color: var(--red); border-width: 3px; }
+.node.primary span { color: var(--red); }
 .node.syncing { border-color: #c77700; background: #fff4e0; }
 .node.down { border-color: var(--red); border-style: dashed; background: var(--red-soft); color: var(--red-dark); }
 .node.down span { color: var(--red-dark); }

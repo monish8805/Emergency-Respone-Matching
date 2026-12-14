@@ -24,11 +24,18 @@ export async function connectMongo(uri: string, dbName: string, nodeId: string, 
   };
 
   // The fencing epoch (see app.ts) lives in its own collection, one document per node.
-  const epochs = client.db(dbName).collection<{ _id: string; epoch: number }>("epochs");
-  const initialEpoch = (await epochs.findOne({ _id: nodeId }))?.epoch ?? 0;
+  const epochs = client.db(dbName).collection<{ _id: string; epoch: number; term?: number }>("epochs");
+  const saved = await epochs.findOne({ _id: nodeId });
+  const initialEpoch = saved?.epoch ?? 0;
   const onEpoch = async (epoch: number) => {
     await epochs.updateOne({ _id: nodeId }, { $max: { epoch } }, { upsert: true });
   };
 
-  return { initial, onWrite, initialEpoch, onEpoch, close: () => client.close() };
+  // The shard term is kept in the same document.
+  const initialTerm = saved?.term ?? 0;
+  const onTerm = async (term: number) => {
+    await epochs.updateOne({ _id: nodeId }, { $max: { term } }, { upsert: true });
+  };
+
+  return { initial, onWrite, initialEpoch, onEpoch, initialTerm, onTerm, close: () => client.close() };
 }

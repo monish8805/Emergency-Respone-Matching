@@ -24,6 +24,12 @@ function changes(before: Cluster, after: Cluster): string[] {
   for (const n of after.shards.flatMap((s) => s.nodes)) {
     if (status.has(n.id) && status.get(n.id) !== n.status) out.push(`Storage node ${n.id} is ${n.status}`);
   }
+  for (const s of after.shards) {
+    const was = before.shards.find((x) => x.shard === s.shard)?.primary;
+    if (s.primary !== undefined && was !== undefined && s.primary !== was) {
+      out.push(s.primary ? `${s.primary} is now the primary of shard ${s.shard}` : `Shard ${s.shard} has no primary`);
+    }
+  }
   return out;
 }
 
@@ -75,9 +81,9 @@ function LiveSystem() {
                   </span>
                   <div className="cards">
                     {s.nodes.map((n) => (
-                      <div key={n.id} className={`node ${n.status}`}>
+                      <div key={n.id} className={`node ${n.status}${s.primary === n.id ? " primary" : ""}`}>
                         <strong>{n.id}</strong>
-                        <span>{n.status.toUpperCase()}</span>
+                        <span>{s.primary === n.id ? "PRIMARY" : n.status.toUpperCase()}</span>
                       </div>
                     ))}
                   </div>

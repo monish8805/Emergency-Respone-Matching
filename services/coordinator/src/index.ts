@@ -34,6 +34,8 @@ if (peers.length > 0) {
 }
 
 const app = createCoordinatorApp(registry, {
+  // Set together with SHARD_PEERS on the storage nodes.
+  shardElection: process.env.SHARD_ELECTION === "true",
   isLeader: () => (elector ? elector.isLeader() : true),
   epoch: () => elector?.currentEpoch(),
   onStaleEpoch: (newer) => elector?.stepDown(newer),

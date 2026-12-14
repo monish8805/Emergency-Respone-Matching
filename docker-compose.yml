@@ -27,8 +27,14 @@ x-coordinator: &coordinator
 x-coordinator-env: &coordinator-env
   PORT: "3006"
   HEARTBEAT_TIMEOUT_MS: "6000"
+  SHARD_ELECTION: "true"
   COORDINATOR_PEERS: '[{"id":"coordinator-1","url":"http://coordinator-1:3006"},{"id":"coordinator-2","url":"http://coordinator-2:3006"},{"id":"coordinator-3","url":"http://coordinator-3:3006"}]'
   STORAGE_NODES: '[{"id":"s0-a","shard":0,"url":"http://storage-s0-a:4000"},{"id":"s0-b","shard":0,"url":"http://storage-s0-b:4000"},{"id":"s0-c","shard":0,"url":"http://storage-s0-c:4000"},{"id":"s1-a","shard":1,"url":"http://storage-s1-a:4000"},{"id":"s1-b","shard":1,"url":"http://storage-s1-b:4000"},{"id":"s1-c","shard":1,"url":"http://storage-s1-c:4000"},{"id":"s2-a","shard":2,"url":"http://storage-s2-a:4000"},{"id":"s2-b","shard":2,"url":"http://storage-s2-b:4000"},{"id":"s2-c","shard":2,"url":"http://storage-s2-c:4000"}]'
+
+# The three nodes of each shard elect a primary (Bully again; the last one listed wins).
+x-peers-s0: &peers-s0 '[{"id":"s0-a","url":"http://storage-s0-a:4000"},{"id":"s0-b","url":"http://storage-s0-b:4000"},{"id":"s0-c","url":"http://storage-s0-c:4000"}]'
+x-peers-s1: &peers-s1 '[{"id":"s1-a","url":"http://storage-s1-a:4000"},{"id":"s1-b","url":"http://storage-s1-b:4000"},{"id":"s1-c","url":"http://storage-s1-c:4000"}]'
+x-peers-s2: &peers-s2 '[{"id":"s2-a","url":"http://storage-s2-a:4000"},{"id":"s2-b","url":"http://storage-s2-b:4000"},{"id":"s2-c","url":"http://storage-s2-c:4000"}]'
 
 x-storage: &storage
   <<: [*service, *hardened]
@@ -95,6 +101,7 @@ services:
     <<: *storage
     environment:
       NODE_ID: s0-a
+      SHARD_PEERS: *peers-s0
       SHARD: "0"
       PORT: "4000"
       COORDINATOR_URL: "http://coordinator-1:3006,http://coordinator-2:3006,http://coordinator-3:3006"
@@ -111,6 +118,7 @@ services:
     <<: *storage
     environment:
       NODE_ID: s0-b
+      SHARD_PEERS: *peers-s0
       SHARD: "0"
       PORT: "4000"
       COORDINATOR_URL: "http://coordinator-1:3006,http://coordinator-2:3006,http://coordinator-3:3006"
@@ -127,6 +135,7 @@ services:
     <<: *storage
     environment:
       NODE_ID: s0-c
+      SHARD_PEERS: *peers-s0
       SHARD: "0"
       PORT: "4000"
       COORDINATOR_URL: "http://coordinator-1:3006,http://coordinator-2:3006,http://coordinator-3:3006"
@@ -143,6 +152,7 @@ services:
     <<: *storage
     environment:
       NODE_ID: s1-a
+      SHARD_PEERS: *peers-s1
       SHARD: "1"
       PORT: "4000"
       COORDINATOR_URL: "http://coordinator-1:3006,http://coordinator-2:3006,http://coordinator-3:3006"
@@ -159,6 +169,7 @@ services:
     <<: *storage
     environment:
       NODE_ID: s1-b
+      SHARD_PEERS: *peers-s1
       SHARD: "1"
       PORT: "4000"
       COORDINATOR_URL: "http://coordinator-1:3006,http://coordinator-2:3006,http://coordinator-3:3006"
@@ -175,6 +186,7 @@ services:
     <<: *storage
     environment:
       NODE_ID: s1-c
+      SHARD_PEERS: *peers-s1
       SHARD: "1"
       PORT: "4000"
       COORDINATOR_URL: "http://coordinator-1:3006,http://coordinator-2:3006,http://coordinator-3:3006"
@@ -191,6 +203,7 @@ services:
     <<: *storage
     environment:
       NODE_ID: s2-a
+      SHARD_PEERS: *peers-s2
       SHARD: "2"
       PORT: "4000"
       COORDINATOR_URL: "http://coordinator-1:3006,http://coordinator-2:3006,http://coordinator-3:3006"
@@ -207,6 +220,7 @@ services:
     <<: *storage
     environment:
       NODE_ID: s2-b
+      SHARD_PEERS: *peers-s2
       SHARD: "2"
       PORT: "4000"
       COORDINATOR_URL: "http://coordinator-1:3006,http://coordinator-2:3006,http://coordinator-3:3006"
@@ -223,6 +237,7 @@ services:
     <<: *storage
     environment:
       NODE_ID: s2-c
+      SHARD_PEERS: *peers-s2
       SHARD: "2"
       PORT: "4000"
       COORDINATOR_URL: "http://coordinator-1:3006,http://coordinator-2:3006,http://coordinator-3:3006"

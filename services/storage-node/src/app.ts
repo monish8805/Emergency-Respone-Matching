@@ -3,6 +3,8 @@ import { httpErrorMessage, TOMBSTONE } from "@emergency/shared";
 import { existsSync, mkdirSync, readFileSync } from "node:fs";
 import { rename, writeFile } from "node:fs/promises";
 import { dirname } from "node:path";
+import type { Peer } from "../../coordinator/src/bully";
+import { joinShard, type ShardMember, type ShardOptions } from "./replication";
 
 export interface Entry {
   value: unknown;
@@ -22,6 +24,9 @@ export interface StorageOptions {
   // (MongoDB), and a callback that saves a new one. With dataFile it is kept next to the data file.
   initialEpoch?: number;
   onEpoch?: (epoch: number) => Promise<void>;
+  // The same for the shard term: the highest primary this node has accepted (see replication.ts).
+  initialTerm?: number;
+  onTerm?: (term: number) => Promise<void>;
 }
 
 // One storage node: a versioned key-value store exposed over HTTP.
@@ -29,7 +34,7 @@ export interface StorageOptions {
 // node already holds is ignored, so a late or replayed write can never undo a newer one.
 export function createStorageApp(nodeId: string, shard: number, options: StorageOptions = {}) {
   const data = new Map<string, Entry>();
-  const { dataFile, initial, onWrite, backend, onEpoch } = options;
+  const { dataFile, initial, onWrite, backend, onEpoch, onTerm } = options;
   if (initial) for (const [key, entry] of initial) data.set(key, entry);
 
   if (dataFile) {
@@ -74,8 +79,36 @@ export function createStorageApp(nodeId: string, shard: number, options: Storage
     return next;
   };
 
+  // ---- shard term ----
+  // Every shard primary owns a term, claimed from a majority of the shard. A node refuses writes
+  // forwarded by a primary with an older term, so a replaced primary cannot reach a majority.
+  const termFile = dataFile ? `${dataFile}.term` : undefined;
+  let term = options.initialTerm ?? 0;
+  if (termFile && existsSync(termFile)) term = Number(readFileSync(termFile, "utf8")) || 0;
+  let savingTerm: Promise<void> = Promise.resolve();
+  const saveTerm = (value: number): Promise<void> => {
+    const next = savingTerm.then(async () => {
+      if (termFile) {
+        await writeFile(`${termFile}.tmp`, String(value));
+        await rename(`${termFile}.tmp`, termFile);
+      }
+      if (onTerm) await onTerm(value);
+    });
+    savingTerm = next.catch(() => {});
+    return next;
+  };
+
+  // Set by joinShard() below. Without it the node takes writes only from the coordinator, as before.
+  let member: ShardMember | undefined;
+
   const app = express();
   app.use(express.json({ limit: "1mb" }));
+
+  // Election messages between the three nodes of the shard. Not under /internal: no epoch check.
+  app.use("/cluster", (req, res, next) => {
+    if (member) return member.router(req, res, next);
+    res.status(404).json({ error: "shard election is not enabled" });
+  });
 
   // A new leader claims its epoch here. Accepted only if strictly higher than any epoch seen, so two
   // candidates can never both get a majority of nodes to accept the same epoch.
@@ -96,6 +129,22 @@ export function createStorageApp(nodeId: string, shard: number, options: Storage
 
   app.get("/internal/epoch", (_req, res) => {
     res.json({ epoch });
+  });
+
+  // A candidate primary claims its term here, like a coordinator claims its epoch above.
+  app.post("/internal/term", async (req, res) => {
+    const proposed = Number(req.body?.epoch);
+    if (!Number.isInteger(proposed) || proposed < 1) {
+      res.status(400).json({ error: "epoch (positive integer) is required" });
+      return;
+    }
+    if (proposed <= term) {
+      res.json({ accepted: false, epoch: term });
+      return;
+    }
+    term = proposed;
+    await saveTerm(proposed);
+    res.json({ accepted: true, epoch: term });
   });
 
   // Every other /internal call may carry x-epoch. Older than ours: refused with 409 and the current
@@ -122,7 +171,7 @@ export function createStorageApp(nodeId: string, shard: number, options: Storage
   });
 
   app.get("/health", (_req, res) => {
-    res.json({ ok: true, nodeId, shard, keys: data.size, epoch, persistent: Boolean(dataFile || onWrite), backend: backend ?? (dataFile ? "file" : "memory") });
+    res.json({ ok: true, nodeId, shard, keys: data.size, epoch, term, primary: member?.elector.isLeader() ?? false, persistent: Boolean(dataFile || onWrite), backend: backend ?? (dataFile ? "file" : "memory") });
   });
 
   // Used by the coordinator to reconcile a node that has just recovered: [key, value, version].
@@ -166,7 +215,39 @@ export function createStorageApp(nodeId: string, shard: number, options: Storage
       res.status(400).json({ error: "x-version header required" });
       return;
     }
+    // A write forwarded by the shard primary carries its term. An older term is refused.
+    const header = req.header("x-term");
+    if (header !== undefined) {
+      const theirs = Number(header);
+      if (!Number.isInteger(theirs)) {
+        res.status(400).json({ error: "x-term must be an integer" });
+        return;
+      }
+      if (theirs < term) {
+        res.set("x-stale-term", String(term)).status(409).json({ error: "stale term", term });
+        return;
+      }
+      if (theirs > term) {
+        term = theirs;
+        await saveTerm(theirs);
+      }
+    }
     res.json(await apply(req.params.key, req.body, version));
+  });
+
+  // The coordinator's write entry point when shards elect a primary: only the primary accepts it,
+  // forwards it to the two secondaries and answers for the shard (see replication.ts).
+  app.put("/internal/replicate/:key", async (req, res) => {
+    if (!member) {
+      res.status(404).json({ error: "shard election is not enabled" });
+      return;
+    }
+    const version = Number(req.header("x-version"));
+    if (req.body === undefined || !Number.isFinite(version)) {
+      res.status(400).json({ error: "JSON body and x-version header required" });
+      return;
+    }
+    await member.replicate(req, res, req.params.key, req.body, version);
   });
 
   // Deleting writes a tombstone at the given version (see shared/src/tombstone.ts).
@@ -187,5 +268,16 @@ export function createStorageApp(nodeId: string, shard: number, options: Storage
     res.status(status).json({ error: httpErrorMessage(status, "1mb") });
   });
 
-  return { app, data, epoch: () => epoch };
+  return {
+    app,
+    data,
+    epoch: () => epoch,
+    term: () => term,
+    // Starts taking part in the shard's primary election. Call once the node is listening.
+    // `peers` are all three nodes of the shard, this one included, lowest priority first.
+    joinShard(peers: Peer[], shardOptions?: ShardOptions) {
+      member = joinShard({ nodeId, shard, peers, data, apply, term: () => term }, shardOptions);
+      return member;
+    },
+  };
 }

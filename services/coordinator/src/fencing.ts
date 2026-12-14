@@ -18,13 +18,15 @@ import type { NodeConfig } from "@emergency/shared";
 export interface ClaimOptions {
   timeoutMs?: number;
   attempts?: number;
+  // Where the number is claimed. A shard primary claims its term at /internal/term.
+  path?: string;
 }
 
 type Reply = { accepted: boolean; epoch: number } | null;
 
-async function propose(node: NodeConfig, epoch: number, timeoutMs: number): Promise<Reply> {
+async function propose(node: NodeConfig, path: string, epoch: number, timeoutMs: number): Promise<Reply> {
   try {
-    const res = await fetch(`${node.url}/internal/epoch`, {
+    const res = await fetch(`${node.url}${path}`, {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ epoch }),
@@ -44,12 +46,12 @@ async function propose(node: NodeConfig, epoch: number, timeoutMs: number): Prom
 export async function claimEpoch(
   nodes: NodeConfig[],
   atLeast: number,
-  { timeoutMs = 1500, attempts = 5 }: ClaimOptions = {},
+  { timeoutMs = 1500, attempts = 5, path = "/internal/epoch" }: ClaimOptions = {},
 ): Promise<number | null> {
   const majority = Math.floor(nodes.length / 2) + 1;
   let proposal = Math.max(1, atLeast);
   for (let i = 0; i < attempts; i++) {
-    const replies = await Promise.all(nodes.map((n) => propose(n, proposal, timeoutMs)));
+    const replies = await Promise.all(nodes.map((n) => propose(n, path, proposal, timeoutMs)));
     const answered = replies.filter((r): r is NonNullable<Reply> => r !== null);
     if (answered.filter((r) => r.accepted).length >= majority) return proposal;
     if (answered.length < majority) return null;
