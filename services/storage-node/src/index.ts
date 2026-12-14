@@ -28,25 +28,35 @@ if (mongoUri) {
   options.onWrite = mongo.onWrite;
   options.initialEpoch = mongo.initialEpoch;
   options.onEpoch = mongo.onEpoch;
+  options.initialTerm = mongo.initialTerm;
+  options.onTerm = mongo.onTerm;
   options.backend = "mongodb";
 } else if (dataDir) {
   options.dataFile = `${dataDir}/${nodeId}.json`;
 }
 
-const { app } = createStorageApp(nodeId, shard, options);
-app.listen(port, () =>
+// SHARD_PEERS lists the three nodes of this shard, lowest priority first:
+//   [{"id":"s0-a","url":"http://storage-s0-a:4000"}, ...]
+// With it they elect a primary (replication.ts). Without it the node only answers the coordinator.
+const shardPeers = JSON.parse(process.env.SHARD_PEERS ?? "[]") as Array<{ id: string; url: string }>;
+
+const storage = createStorageApp(nodeId, shard, options);
+let member: ReturnType<typeof storage.joinShard> | undefined;
+storage.app.listen(port, () => {
+  if (shardPeers.length > 0) member = storage.joinShard(shardPeers);
   console.log(
     `storage ${nodeId} (shard ${shard}) on :${port}, ` +
       (mongoUri ? `persisting to MongoDB db "${mongoDb}" collection shard_${shard}` : dataDir ? `persisting to ${dataDir}` : "memory only"),
-  ),
-);
+  );
+});
 
 setInterval(() => {
   for (const url of coordinatorUrls) {
     fetch(`${url}/internal/nodes/heartbeat`, {
       method: "POST",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({ id: nodeId, bootId }),
+      // The coordinator sends writes to whichever node reports itself as primary.
+      body: JSON.stringify({ id: nodeId, bootId, primary: member?.isPrimary() ?? false, term: storage.term() }),
       signal: AbortSignal.timeout(1000),
     }).catch((err) => {
       // With several coordinators one being down is normal; only log when there is a single one.
