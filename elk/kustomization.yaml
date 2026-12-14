@@ -1,0 +1,12 @@
+# Deploy with: kubectl apply -k elk
+# It has its own namespace, so the NetworkPolicies of the "emergency" namespace do not affect it.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: logging
+resources:
+  - elk.yaml
+configMapGenerator:
+  - name: logstash-config
+    files: [logstash.conf]
+  - name: filebeat-config
+    files: [filebeat.yml=filebeat-k8s.yml]

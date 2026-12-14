@@ -167,6 +167,17 @@ kubectl -n emergency delete pod -l app=request-service                  # pod fa
 kubectl -n emergency scale deploy/request-service --replicas=4          # scaling
 ```
 
+## Logging (ELK)
+
+Filebeat reads the container logs, Logstash parses them, Elasticsearch stores them and Kibana shows them. The configuration is in `elk/`. The request and auth services log one JSON line per request (`service`, `method`, `path`, `status`, `durationMs`, `level`).
+
+```bash
+docker compose --profile elk up -d --build   # Compose; needs about 2.5 GB of extra memory
+kubectl apply -k elk                         # Kubernetes (the deploy script and Ansible already do this)
+```
+
+Open http://localhost:5601 (Kubernetes: `minikube service kibana -n logging`), go to *Stack Management > Data Views*, create `emergency-logs-*` with `@timestamp`, then search in *Discover*, for example `status >= 400`.
+
 ## Tests
 
 ```bash
@@ -178,19 +189,3 @@ node scripts/e2e.mjs                             # end-to-end against minikube (
 ```
 
 See `docs/DEMO.md` for the demonstration script.
-
-## Limitations
-
-- **Accounts are basic.** Email is verified once, at sign-up; there is no SMS verification of the phone number, and no code at later sign-ins. An account cannot change its own password yet, and sign-ups that are never verified are not cleaned up. An access token carries the role for up to 10 minutes; a revoked session is honoured within about 5 seconds (a short cache in front of the session check).
-- **Matching.** A request that one resource cannot cover is split into parts, each with its own resource. Units stay held until the request is completed, cancelled or declined; there is no timeout for an unanswered assignment.
-- **Not run for the latest changes:** Kubernetes and `scripts/e2e.mjs`.
-- **One active coordinator.** Three run, but only the elected leader works; the others are standbys, so there is no extra throughput. For about 3-4 seconds after the leader dies the API returns 503, and reads stay unavailable until the new leader has reconciled the storage nodes (a heartbeat or two). Per-key locking and node health live in the leader's memory; fencing epochs make sure a replaced leader cannot change data, but this is leader election plus fencing, not a replicated log (Raft/Paxos).
-- **Bully under a network split between coordinators.** If two coordinators can both reach the storage nodes but not each other, each elects itself, and they keep fencing each other off and re-electing until the link heals. Data stays safe (only one epoch is accepted at a time), but requests may see 503s during that time. Bully assumes reliable links between coordinators.
-- **Quorum is per shard, majority of three.** One node may be down; two make the shard unavailable. A write that fails halfway (a node believed up that fails mid-write) can still be stored on the one node that took it. The API answers 503 in that case, and an `Idempotency-Key` makes the retry safe, but a read can later return that value once the nodes are back.
-- **Idempotency is opt-in per call.** Without the header every call creates a new record, as before. Pagination is applied by the Request Service after it reads the list from the coordinator, so it saves the browser's bandwidth but each page request still reads all records from storage.
-- **Zone names are free text** unless `ZONES` is set: `asdf` is a well-formed zone name and is accepted by default.
-- Record versions follow the coordinator's clock. If a restarted coordinator's clock is behind the stored versions, it detects the refused write and moves past the newer version, so no write is lost (covered by tests). Ordering between *different* coordinators is not defined: run one.
-- Listing still asks every shard (the type is in the key, not in the hash), so a lookup touches all three shards but each returns only the matching records. Placing a type on one shard would avoid that, at the cost of hotspots.
-- Distance matching uses a straight-line (haversine) distance, not road distance, and one fixed radius for every request type.
-- Storage persistence rewrites the node's snapshot on each write: fine for a demo, not for large data sets.
-- Changing the RabbitMQ queue topology on an existing broker with old queues requires deleting those queues.

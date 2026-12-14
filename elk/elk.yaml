@@ -1,0 +1,146 @@
+# Single-node ELK for the demo: no authentication, and the logs are lost if Elasticsearch restarts.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: logging
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: elasticsearch
+spec:
+  selector:
+    matchLabels: {app: elasticsearch}
+  template:
+    metadata:
+      labels: {app: elasticsearch}
+    spec:
+      enableServiceLinks: false
+      containers:
+        - name: elasticsearch
+          image: docker.elastic.co/elasticsearch/elasticsearch:8.17.0
+          env:
+            - {name: discovery.type, value: single-node}
+            - {name: xpack.security.enabled, value: "false"}
+            - {name: node.store.allow_mmap, value: "false"}
+            - {name: ES_JAVA_OPTS, value: "-Xms512m -Xmx512m"}
+          ports: [{containerPort: 9200}]
+          readinessProbe:
+            httpGet: {path: /_cluster/health, port: 9200}
+            initialDelaySeconds: 20
+            periodSeconds: 5
+          resources:
+            requests: {memory: 1Gi}
+            limits: {memory: 1536Mi}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: elasticsearch
+spec:
+  selector: {app: elasticsearch}
+  ports: [{port: 9200}]
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: logstash
+spec:
+  selector:
+    matchLabels: {app: logstash}
+  template:
+    metadata:
+      labels: {app: logstash}
+    spec:
+      enableServiceLinks: false
+      containers:
+        - name: logstash
+          image: docker.elastic.co/logstash/logstash:8.17.0
+          env:
+            - {name: LS_JAVA_OPTS, value: "-Xms256m -Xmx256m"}
+          ports: [{containerPort: 5044}]
+          readinessProbe:
+            tcpSocket: {port: 5044}
+            initialDelaySeconds: 30
+            periodSeconds: 5
+          resources:
+            requests: {memory: 512Mi}
+            limits: {memory: 1Gi}
+          volumeMounts:
+            - {name: config, mountPath: /usr/share/logstash/pipeline}
+      volumes:
+        - name: config
+          configMap: {name: logstash-config}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: logstash
+spec:
+  selector: {app: logstash}
+  ports: [{port: 5044}]
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: kibana
+spec:
+  selector:
+    matchLabels: {app: kibana}
+  template:
+    metadata:
+      labels: {app: kibana}
+    spec:
+      enableServiceLinks: false
+      containers:
+        - name: kibana
+          image: docker.elastic.co/kibana/kibana:8.17.0
+          env:
+            - {name: ELASTICSEARCH_HOSTS, value: "http://elasticsearch:9200"}
+          ports: [{containerPort: 5601}]
+          readinessProbe:
+            httpGet: {path: /api/status, port: 5601}
+            initialDelaySeconds: 30
+            periodSeconds: 10
+          resources:
+            requests: {memory: 768Mi}
+            limits: {memory: 1536Mi}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: kibana
+spec:
+  type: NodePort
+  selector: {app: kibana}
+  ports: [{port: 5601, nodePort: 30601}]
+---
+# One Filebeat per machine, reading the container log files.
+apiVersion: apps/v1
+kind: DaemonSet
+metadata:
+  name: filebeat
+spec:
+  selector:
+    matchLabels: {app: filebeat}
+  template:
+    metadata:
+      labels: {app: filebeat}
+    spec:
+      containers:
+        - name: filebeat
+          image: docker.elastic.co/beats/filebeat:8.17.0
+          args: ["-e", "--strict.perms=false"]
+          securityContext:
+            runAsUser: 0 # the log files on the machine belong to root
+          resources:
+            requests: {memory: 100Mi}
+            limits: {memory: 300Mi}
+          volumeMounts:
+            - {name: config, mountPath: /usr/share/filebeat/filebeat.yml, subPath: filebeat.yml, readOnly: true}
+            - {name: logs, mountPath: /var/log, readOnly: true}
+      volumes:
+        - name: config
+          configMap: {name: filebeat-config}
+        - name: logs
+          hostPath: {path: /var/log}

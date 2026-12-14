@@ -61,6 +61,7 @@ if ! kubectl -n emergency get secret auth-secrets -o jsonpath='{.data.OTP_SECRET
 fi
 
 kubectl apply -f k8s/
+kubectl apply -k elk   # logging, in its own namespace
 # Images use :latest with imagePullPolicy Never, so restart to pick up rebuilt images.
 kubectl -n emergency rollout restart deployment auth-service request-service matching-service web
 kubectl -n emergency rollout restart statefulset coordinator storage-s0 storage-s1 storage-s2
@@ -77,3 +78,4 @@ kubectl -n emergency get pods -o wide
 echo
 echo "Open the UI:   minikube service web -n emergency"
 echo "API URL:       minikube service request-service -n emergency --url"
+echo "Kibana:        minikube service kibana -n logging   (takes a few minutes to start)"
