@@ -203,6 +203,7 @@ export interface Cluster {
     live: number;
     total: number;
     quorum: number;
+    primary?: string | null;
     stored: { requests: number; resources: number; users: number } | null;
     nodes: Array<{ id: string; status: "up" | "syncing" | "down" }>;
   }>;

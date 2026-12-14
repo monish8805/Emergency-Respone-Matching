@@ -5,7 +5,7 @@ interface Health {
   leader?: boolean;
   election?: { epoch?: number };
   nodes?: Array<{ id: string; shard: number; status: "up" | "syncing" | "down" }>;
-  shards?: Array<{ shard: number; live: number; total: number; quorum: number }>;
+  shards?: Array<{ shard: number; live: number; total: number; quorum: number; primary?: string | null }>;
 }
 
 export interface QueueDepths {
