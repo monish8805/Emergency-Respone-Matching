@@ -11,3 +11,7 @@ docs
 scripts
 *.md
 docker-compose.yml
+
+# Secrets must never end up inside an image.
+**/.env
+**/.env.*
