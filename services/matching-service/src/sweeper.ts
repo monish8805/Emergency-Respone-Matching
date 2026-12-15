@@ -72,7 +72,7 @@ export async function sweepPending(
   let queued = 0;
   for (const request of requests) {
     const halfClaimed = resources.some((r) => request.id in claimsOf(r));
-    if (!halfClaimed && !chooseResource(request, resources, radiusKm)) continue;
+    if (!halfClaimed && !chooseResource(request, resources, radiusKm, now())) continue;
     await publish(request.id);
     queued++;
   }

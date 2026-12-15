@@ -97,3 +97,39 @@ describe("distance by severity", () => {
     expect([reached("LOW"), reached("MEDIUM"), reached("HIGH"), reached("CRITICAL")]).toEqual([0, 1, 2, 3]);
   });
 });
+
+describe("a provider's decline expires", () => {
+  const HOUR = 3_600_000;
+  const declined = (declinedAt?: string): EmergencyRequest => ({
+    ...request("Zone A"),
+    createdAt: new Date(Date.now() - 100 * HOUR).toISOString(),
+    declinedResourceIds: ["no"],
+    ...(declinedAt ? { declinedAt: { no: declinedAt } } : {}),
+  });
+  const offer = [resource({ id: "no", location: "zone a" })];
+  const ago = (hours: number) => new Date(Date.now() - hours * HOUR).toISOString();
+
+  it("keeps the resource away from that request for a day", () => {
+    expect(findMatch(declined(ago(23)), offer)).toBeUndefined();
+  });
+
+  it("offers it again after a day", () => {
+    expect(findMatch(declined(ago(25)), offer)?.id).toBe("no");
+  });
+
+  it("counts a decline with no recorded time from the day the request was made", () => {
+    expect(findMatch(declined(), offer)?.id).toBe("no");
+    const fresh = { ...declined(), createdAt: ago(2) };
+    expect(findMatch(fresh, offer)).toBeUndefined();
+  });
+
+  it("can be shortened with DECLINE_RETRY_HOURS", () => {
+    process.env.DECLINE_RETRY_HOURS = "1";
+    try {
+      expect(findMatch(declined(ago(2)), offer)?.id).toBe("no");
+      expect(findMatch(declined(ago(0.5)), offer)).toBeUndefined();
+    } finally {
+      delete process.env.DECLINE_RETRY_HOURS;
+    }
+  });
+});
