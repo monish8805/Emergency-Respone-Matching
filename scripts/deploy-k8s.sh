@@ -4,7 +4,7 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 
 # Calico enforces the NetworkPolicies in k8s/80-network-policies.yaml (minikube's default does not).
-minikube status >/dev/null 2>&1 || minikube start --cpus=4 --memory=7168 --cni=calico
+minikube status >/dev/null 2>&1 || minikube start --cpus=4 --memory=6144 --cni=calico
 if ! kubectl -n kube-system get pods 2>/dev/null | grep -q calico; then
   echo "WARNING: this minikube cluster has no Calico, so NetworkPolicies are NOT enforced."
   echo "         Recreate it with: minikube delete && ./scripts/deploy-k8s.sh"
