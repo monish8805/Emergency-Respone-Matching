@@ -6,6 +6,10 @@ When a flood, fire or accident happens, the real problem is rarely a lack of res
 
 The repository is available at <https://github.com/monish8805/Emergency-Respone-Matching>, and the container images built from it are published on Docker Hub under <https://hub.docker.com/u/revanth668hehe>.
 
+## Domain
+
+The system belongs to the **healthcare and emergency-response** domain. The categories it matches are ambulances, hospital beds, medicines, food, water, shelter and transport, and the scenario is the one disaster-response teams face: limited resources, urgent requests, no room for downtime. The application is therefore not a generic web app, and its engineering reflects that: data must survive node failures, a resource must never be promised twice, and updates must not interrupt users.
+
 ## Objectives
 
 1. Let requesters, providers and an administrator work with one shared, consistent set of data, each seeing only what their role allows.
@@ -44,7 +48,7 @@ The repository is available at <https://github.com/monish8805/Emergency-Respone-
 | Authentication | Argon2id, JWT (EdDSA), HttpOnly cookies, Brevo email | Modern, standard choices |
 | Tests | Vitest, Supertest, an end-to-end script | Unit, integration and whole-system checks |
 | Containers | Docker, Docker Compose | Repeatable packaging and a one-command local environment |
-| CI/CD | Git, GitHub, Jenkins | Automatic build, test and deploy on every change |
+| CI/CD | Git, GitHub, Jenkins, Trivy (image scan) | Automatic build, test and deploy on every change |
 | Configuration | Ansible with Ansible Vault | Repeatable deployment with encrypted secrets |
 | Orchestration | Kubernetes (minikube) | Self-healing, scaling, rolling updates |
 | Observability | Filebeat, Logstash, Elasticsearch, Kibana | Centralised, searchable logs and dashboards |

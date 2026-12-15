@@ -38,6 +38,7 @@ Stateless services (web, request, auth, matching) are Deployments. Storage nodes
 |---|---|---|
 | Source control | Git, GitHub (branches and pull requests); GitHub Actions for pull-request checks | Reviewed history, quick feedback on every PR |
 | CI/CD | **Jenkins** declarative pipeline, polling every minute | The course tool; polling needs no public address on a laptop |
+| Image scan | **Trivy** (run as a container) | Free, no account, scans OS packages and npm libraries, produces SBOMs |
 | Build and containerize | **Docker**; non-root `node:22-alpine` images; multi-stage build for the web app; Docker Compose for local runs | Small, repeatable images; one-command local environment for failure drills |
 | Configuration / IaC | **Ansible** (4 roles) with **Ansible Vault** | Repeatable deploy to a clean machine, secrets never in plain text |
 | Orchestration | **Kubernetes** (minikube): StatefulSets, Deployments, probes, HPAs, PodDisruptionBudgets, NetworkPolicies | Self-healing, scaling, rolling updates, isolation |
@@ -52,21 +53,24 @@ One push to `main` triggers Jenkins, which runs these stages in order and stops 
 2. **Test**: starts a throwaway RabbitMQ container and runs **341 automated tests** (unit, API, cluster, race-condition and election tests).
 3. **Security audit**: `npm audit` for vulnerable dependencies (reported, not blocking).
 4. **Build images**: six Docker images tagged with the build number and `latest`.
-5. **Push images** to Docker Hub with a stored credential.
-6. **Deploy to Kubernetes**: Jenkins runs the Ansible playbook; it applies the manifests, waits until every workload is ready and **rolls back automatically** if a new version does not become healthy.
-7. **Notify** by email with the build result.
+5. **Image scan (Trivy)**: the security gate. Fails the build on any HIGH or CRITICAL vulnerability that has a fix, and archives a report and an SBOM per image.
+6. **Push images** to Docker Hub with a stored credential.
+7. **Deploy to Kubernetes**: Jenkins runs the Ansible playbook; it applies the manifests, waits until every workload is ready and **rolls back automatically** if a new version does not become healthy.
+8. **Notify** by email with the build result.
 
 ![Jenkins stage view, build 11: every stage green](../screens/17-jenkins-build.png)
 
 ![Images published to Docker Hub by the pipeline](../screens/18-dockerhub.png)
 
-## 5. Cutting-edge extension: DevSecOps hardening and zero-downtime delivery
+## 5. Cutting-edge extension: DevSecOps and software supply chain
 
-The extension has two parts, both applied to the running cluster.
+The extension has three parts: a vulnerability gate in the pipeline, hardened images and cluster, and zero-downtime delivery.
+
+**Trivy gate and SBOM.** After the images are built and before anything is pushed, Jenkins runs Trivy on all six images. The build fails on any HIGH or CRITICAL vulnerability that has a fix, and every build archives a vulnerability report and a CycloneDX SBOM (the list of every package inside an image). The first scan failed: the request-service image had 40 HIGH or CRITICAL findings (5 CRITICAL). The causes were test tools (vitest, vite) shipped inside runtime images, an outdated `mongodb` driver, and npm's own packages inside the Node base image. We fixed them at the source: production dependencies only, `mongodb` upgraded to 7.x, and npm removed from the runtime images. All six images now scan at **0 HIGH and 0 CRITICAL**, still pass all 341 tests and the end-to-end script, and are smaller.
 
 **Zero-downtime delivery.** Updates use `RollingUpdate` with `maxSurge: 1` and `maxUnavailable: 0`, readiness probes, `minReadySeconds`, a `preStop` pause and a 30 s grace period, so a new pod must be ready before an old one stops. PodDisruptionBudgets keep a quorum of every shard during maintenance. If the new version never becomes ready, Ansible runs `kubectl rollout undo` and the build fails. `scripts/zero-downtime-check.sh` requests the site every half second during a rollout and reports the failures. Horizontal pod autoscalers scale the request service (2 to 6), matching service (1 to 4) and web (2 to 4) at 60 percent CPU.
 
-**Defence in depth.** Containers run as a non-root user with privilege escalation blocked, all Linux capabilities dropped and the default seccomp profile. Kubernetes `NetworkPolicy` objects deny all ingress by default and open only the required paths. Secrets are encrypted with Ansible Vault and injected as Kubernetes Secrets. The application adds Argon2id password hashing, Ed25519 signed short-lived tokens in `HttpOnly` cookies and role-based access checked on every call.
+**Hardening.** Containers run as a non-root user with privilege escalation blocked, all Linux capabilities dropped and the default seccomp profile. Kubernetes `NetworkPolicy` objects deny all ingress by default and open only the required paths. Secrets are encrypted with Ansible Vault and injected as Kubernetes Secrets. The application adds Argon2id password hashing, Ed25519 signed short-lived tokens in `HttpOnly` cookies and role-based access checked on every call.
 
 ## 6. Observability
 
@@ -85,11 +89,12 @@ Each service writes one JSON log line per request (service, method, route, statu
 | A node returning with stale data | A `syncing` state, newest-version reconciliation, tombstones so deletes are not undone |
 | Messages lost or processed twice | Publisher confirms, manual acknowledgements, retry and dead-letter queues, idempotent processing, a sweeper |
 | Updating without downtime or a bad release | Rolling updates, readiness probes and automatic rollback |
+| Vulnerable libraries inside images | Trivy gate; production-only dependencies; npm removed from runtime images |
 | Secrets in a public repository | Ansible Vault, ignored `.env`, Kubernetes Secrets |
 | A free map with readable places | Leaflet with OpenStreetMap tiles and place search; the place name is stored with the coordinates |
 | Running the whole stack on a laptop | Compose profiles, small resource requests, HPA limits |
 
-**Limitations.** Metrics are collected as logs (ELK); Prometheus and Grafana are not part of the stack. Image vulnerability scanning (for example Trivy) and image signing are not yet in the pipeline, and `npm audit` does not block a build. Jenkins polls instead of using a webhook. The cluster is a single minikube node, so network partitions are simulated.
+**Limitations.** Metrics are collected as logs (ELK); Prometheus and Grafana are not part of the stack. Images are scanned but not yet signed (for example with Cosign). Jenkins polls instead of using a webhook. The cluster is a single minikube node, so network partitions are simulated.
 
 ## 8. Running it: minimum specs and commands
 

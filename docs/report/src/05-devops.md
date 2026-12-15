@@ -37,6 +37,7 @@ The `Jenkinsfile` defines a declarative pipeline. It polls the repository every 
 | **Test** | Starts a throwaway RabbitMQ container (named per build) and runs `npm test`, so the six broker tests run too; the container is removed afterwards |
 | **Security audit** | `npm audit` for known vulnerable dependencies; reported but not failing the build |
 | **Build images** | Builds six Docker images, one per service and one for the web app, each tagged with the build number and `latest` |
+| **Image scan (Trivy)** | Scans all six images for known vulnerabilities and fails the build on any HIGH or CRITICAL issue that has a fix; saves a vulnerability report and an SBOM per image as build artifacts (see the next section) |
 | **Push images** | Logs in to Docker Hub with a stored credential and pushes both tags |
 | **Deploy to Kubernetes** | Runs the Ansible playbook with the vault password supplied as a Jenkins credential file, passing the Docker Hub user and the image tag |
 | **Post** | On success or failure, sends an email with the job name, build number and result |
@@ -171,10 +172,34 @@ The dashboard answers the questions an operator asks first: how many requests pe
 
 In the captured period the dashboard shows 232 requests, 6 client errors (all the same message, a wrong email or password, status 401), no server errors and an average response time of about 59 ms. The *slowest endpoints* table lists `/auth/register` first, as expected for a request that hashes a password with Argon2id and sends an email. The *application logs* panel at the bottom holds the 3,086 raw log lines behind these numbers.
 
+## Image scanning with Trivy (DevSecOps gate)
+
+A pipeline that builds and ships images automatically should also refuse to ship a vulnerable one. After the images are built and before anything is pushed, the *Image scan (Trivy)* stage runs **Trivy** (as a container, so nothing is installed on the Jenkins machine) on each of the six images:
+
+```bash
+trivy image --format cyclonedx --output <name>-sbom.json <image>          # SBOM: every package inside the image
+trivy image --severity HIGH,CRITICAL --ignore-unfixed --exit-code 1 <image>   # the gate
+```
+
+The gate fails the build (so nothing is pushed or deployed) when an image contains a HIGH or CRITICAL vulnerability for which a fixed version exists. Issues with no available fix are ignored, because nobody can act on them. The vulnerability report and the SBOM (CycloneDX format) of every image are archived with the build, so each release has a record of exactly what it contained.
+
+**What the first scan found, and what we did about it.** Run on the images as they were, the gate failed: the request-service image alone had 40 HIGH or CRITICAL findings (5 CRITICAL). They came from three places, and each was fixed at its source:
+
+| Finding | Cause | Fix |
+|---|---|---|
+| `vitest`, `vite`, `tinypool` and a Go standard-library issue inside `esbuild` | Test tooling was installed into the runtime images, because the Dockerfiles ran a plain `npm install` | Move `tsx` (needed at run time) to the production dependencies and install with `npm install --omit=dev` |
+| `mongodb` driver (CRITICAL) | An outdated driver version | Upgrade `mongodb` from 6.x to 7.x; type checking and all tests still pass |
+| `tar`, `brace-expansion`, `cross-spawn`, `pacote` and others | npm's own bundled packages inside the Node base image; npm is only needed to install, not to run | Remove npm from the runtime images after installing, and start the services with the local `tsx` binary instead of `npx` |
+
+After these changes all six images report **0 HIGH and 0 CRITICAL** findings, the stack starts healthy, the 341 tests pass and the end-to-end script gives 16 passed, 0 failed. The side effect is a smaller and safer image: with no npm and no test tools, there is less for an attacker to use.
+
+> The Jenkins run shown earlier (build 11) predates this stage; later builds contain the extra *Image scan (Trivy)* step between *Build images* and *Push images*.
+
 ## Putting it together
 
 | Concern | Tool |
 |---|---|
+| Image vulnerability scanning and SBOM | Trivy |
 | Source control and review | Git, GitHub pull requests |
 | Build, test, audit, publish | Jenkins, GitHub Actions |
 | Packaging | Docker, Docker Hub |
@@ -194,6 +219,7 @@ In the captured period the dashboard shows 232 requests, 6 client errors (all th
 | Messages lost or processed twice | Publisher confirms, manual acks, retry queue, dead-letter queue, idempotent processing, a sweeper |
 | A user's double click creating two requests | Idempotency keys derived from the caller and the key |
 | Keeping tokens away from page scripts | Server functions with `HttpOnly` cookies |
+| Vulnerable libraries inside images | Trivy gate in Jenkins; production-only dependencies; npm removed from runtime images |
 | Changing categories without breaking history | Categories as records, soft delete, retired categories still valid on existing data |
 | Showing a map without a paid API | Leaflet and OpenStreetMap with Nominatim; place names stored with the coordinates |
 | A declined match looping forever | The decline is remembered for 24 hours, then the resource may be offered again |
@@ -208,6 +234,7 @@ In the captured period the dashboard shows 232 requests, 6 client errors (all th
 - **Distances are straight-line,** not road distances, and the search scans every resource of a category rather than using a spatial index.
 - **Matching is greedy:** each request is served in priority order with the nearest resource, not by a global optimum.
 - **Email depends on a provider.** Without credentials the system prints codes to its log (console mode).
+- **Trivy checks known vulnerabilities only.** Images are not yet signed (for example with Cosign), and the SBOMs are archived but not checked at deploy time.
 - **The map needs internet** for tiles and place search.
 - **Jenkins polls** instead of using a webhook, because a laptop has no public address.
 - **MongoDB Atlas persistence** is exercised by hand, not by the automated tests.
