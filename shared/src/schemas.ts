@@ -34,6 +34,9 @@ export const createRequestSchema = z.object({
   // Whether the category exists and is still offered is checked by the route, which has the store.
   type: z.string().refine(isCategorySlug, "not a valid category"),
   location: locationSchema,
+  // A readable name for the location (for example from a map search); the location itself stays the
+  // coordinates used for distance. Shown to people, never used for matching.
+  place: z.string().trim().max(300).optional(),
   details: z.string().max(2000).default(""),
   severity: z.enum(SEVERITIES).default("MEDIUM"),
   quantity: z.number().int().min(1).max(100_000).default(1),
@@ -53,6 +56,9 @@ export const registerResourceSchema = z.object({
   // Whether the category exists and is still offered is checked by the route, which has the store.
   type: z.string().refine(isCategorySlug, "not a valid category"),
   location: locationSchema,
+  // A readable name for the location (for example from a map search); the location itself stays the
+  // coordinates used for distance. Shown to people, never used for matching.
+  place: z.string().trim().max(300).optional(),
   availability: z.boolean().default(true),
   capacity: z.number().int().min(1).max(100_000).default(1),
 });

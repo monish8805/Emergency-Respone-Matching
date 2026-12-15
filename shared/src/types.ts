@@ -16,6 +16,8 @@ export interface EmergencyRequest {
   id: string;
   type: RequestType;
   location: string;
+  // Readable name of the location, when it was chosen on a map. Display only.
+  place?: string;
   details: string;
   status: RequestStatus;
   resourceId: string | null;
@@ -40,12 +42,15 @@ export interface EmergencyRequest {
   splitFrom?: string;
   // Resources a provider turned down for this request; the matcher never offers them again.
   declinedResourceIds?: string[];
+  // When each of those was declined (resource id -> time). A decline stops counting after a day, see match.ts.
+  declinedAt?: Record<string, string>;
 }
 
 export interface Resource {
   id: string;
   type: RequestType;
   location: string;
+  place?: string;
   availability: boolean;
   status: ResourceStatus;
   // Units held by each request (see units.ts).

@@ -33,6 +33,7 @@ import {
   httpErrorMessage,
   logRequests,
   toFeedItem,
+  toResourceFeedItem,
   byPriority,
   claimsOf,
   freeUnits,
@@ -314,13 +315,13 @@ export function createRequestApp({ store, verify, publishMatch, checkRabbit, coo
 
   // The public view of everybody's requests, newest first (see shared/src/feed.ts). Without a status
   // filter only requests still waiting for a resource (PENDING) are listed.
-  // Ask for another status to see the rest.
+  // Ask for another status to see those, or status=ALL for every request.
   app.get("/feed", async (req, res) => {
     assertCan(res, "feed:read");
     const page = pageParams(req, res);
     if (!page) return;
     // Removed categories are still valid filters: their requests are part of the history.
-    const filters = { type: (await allCategories()).map((c) => c.slug), severity: SEVERITIES, status: REQUEST_STATUSES } as const;
+    const filters = { type: (await allCategories()).map((c) => c.slug), severity: SEVERITIES, status: [...REQUEST_STATUSES, "ALL"] } as const;
     for (const [name, allowed] of Object.entries(filters)) {
       const value = req.query[name];
       if (value !== undefined && !(allowed as readonly unknown[]).includes(value)) {
@@ -330,10 +331,20 @@ export function createRequestApp({ store, verify, publishMatch, checkRabbit, coo
     const { type, severity, status } = req.query;
     const items = (await store.list<EmergencyRequest>(REQUEST_PREFIX))
       .map((e) => toFeedItem(e.value))
-      .filter((r) => r.status === (status ?? "PENDING"))
+      .filter((r) => status === "ALL" || r.status === (status ?? "PENDING"))
       .filter((r) => (!type || r.type === type) && (!severity || r.severity === severity))
       .sort((a, b) => b.createdAt.localeCompare(a.createdAt) || b.ref.localeCompare(a.ref));
     res.json(paginate(items, (r) => `${r.createdAt}|${r.ref}`, page.cursor, page.limit));
+  });
+
+  // Free resources for the public map: type and approximate area only (see shared/src/feed.ts).
+  app.get("/feed/resources", async (_req, res) => {
+    assertCan(res, "feed:read");
+    const items = (await store.list<Resource>(RESOURCE_PREFIX))
+      .filter((e) => e.value.status === "AVAILABLE")
+      .map((e) => toResourceFeedItem(e.value))
+      .slice(0, 200);
+    res.json({ items, total: items.length });
   });
 
   // The requests currently assigned to the calling provider's resources.
@@ -626,6 +637,7 @@ export function createRequestApp({ store, verify, publishMatch, checkRabbit, coo
         distanceKm: null,
         acceptedAt: undefined,
         declinedResourceIds: [...new Set([...(r.declinedResourceIds ?? []), resource.id])],
+        declinedAt: { ...(r.declinedAt ?? {}), [resource.id]: new Date().toISOString() },
       };
     });
     await updateRecord<Resource>(store, resourceKey(resource.id), (r) => releaseUnits(r, request.id));
