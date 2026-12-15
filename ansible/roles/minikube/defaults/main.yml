@@ -1,3 +1,3 @@
 ---
-minikube_memory: 6144 # the ELK stack needs about 2.5 GB of it
+minikube_memory: 8192 # the ELK stack needs about 2.5 GB of it; WSL must be given at least 10 GB (.wslconfig)
 minikube_cpus: 4
