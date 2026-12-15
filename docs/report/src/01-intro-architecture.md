@@ -53,10 +53,6 @@ The system belongs to the **healthcare and emergency-response** domain. The cate
 | Orchestration | Kubernetes (minikube) | Self-healing, scaling, rolling updates |
 | Observability | Filebeat, Logstash, Elasticsearch, Kibana | Centralised, searchable logs and dashboards |
 
-## Team and contributions
-
-> **To fill in before submission:** team members' names and roll numbers, and a short line on who worked on which part (for example storage layer, services, web application, DevOps).
-
 # Requirements and design goals
 
 ## Actors and roles
