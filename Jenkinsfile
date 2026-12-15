@@ -17,7 +17,7 @@ pipeline {
         // ID of the Docker Hub "Username with password" credential in Jenkins.
         DOCKERHUB = credentials('dockerhub-creds')
         RABBIT = "rabbitmq-ci-${BUILD_NUMBER}"
-        // Who gets the result of every build (comma separated).
+        // Who gets the result of every build (comma separated)
         NOTIFY_EMAILS = 'revanth2005puppala@gmail.com, monureddig@gmail.com, jitinvenkatasaik2006@gmail.com'
     }
 
