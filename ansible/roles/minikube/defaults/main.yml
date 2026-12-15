@@ -1,3 +1,3 @@
 ---
-minikube_memory: 8192 # the ELK stack needs about 2.5 GB of it
+minikube_memory: 7168 # the ELK stack needs about 2.5 GB of it
 minikube_cpus: 4
