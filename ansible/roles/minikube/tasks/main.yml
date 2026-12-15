@@ -1,0 +1,28 @@
+---
+- name: Check whether minikube is running
+  ansible.builtin.command: minikube -p {{ minikube_profile }} status
+  register: cluster
+  failed_when: false
+  changed_when: false
+
+- name: Start minikube
+  ansible.builtin.command: >
+    minikube start -p {{ minikube_profile }}
+    --cpus={{ minikube_cpus }} --memory={{ minikube_memory }} --cni=calico
+  when: cluster.rc != 0
+
+- name: Enable metrics-server (the autoscalers need it)
+  ansible.builtin.command: minikube -p {{ minikube_profile }} addons enable metrics-server
+  changed_when: false
+
+# Tagged "always" so that a run with --tags elk or --tags app still knows the address.
+- name: Get the minikube IP address
+  ansible.builtin.command: minikube -p {{ minikube_profile }} ip
+  register: node_ip
+  changed_when: false
+  tags: [always]
+
+- name: Remember the minikube IP address for the other roles
+  ansible.builtin.set_fact:
+    minikube_ip: "{{ node_ip.stdout }}"
+  tags: [always]

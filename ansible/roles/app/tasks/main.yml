@@ -1,0 +1,43 @@
+---
+- name: Check that the Docker Hub user was given
+  ansible.builtin.assert:
+    that: dockerhub_user is defined and dockerhub_user | length > 0
+    fail_msg: "Pass -e dockerhub_user=<your Docker Hub user name>"
+
+- name: Apply the Kubernetes files with the Docker Hub images
+  ansible.builtin.shell: |
+    set -euo pipefail
+    sed -e 's#image: emergency/\([a-z-]*\):latest#image: {{ dockerhub_user }}/emergency-\1:{{ image_tag }}#' \
+        -e 's#imagePullPolicy: Never#imagePullPolicy: IfNotPresent#' \
+        "{{ item }}" | {{ kubectl }} apply -f -
+  args:
+    executable: /bin/bash
+  with_fileglob: "{{ project_dir }}/k8s/*.yaml"
+  register: applied
+  changed_when: "'created' in applied.stdout or 'configured' in applied.stdout"
+
+- name: Wait until everything is ready
+  ansible.builtin.command: "{{ kubectl }} -n emergency rollout status {{ item }} --timeout=600s"
+  loop:
+    - statefulset/rabbitmq
+    - statefulset/coordinator
+    - statefulset/storage-s0
+    - statefulset/storage-s1
+    - statefulset/storage-s2
+    - deployment/auth-service
+    - deployment/request-service
+    - deployment/matching-service
+    - deployment/web
+  changed_when: false
+
+- name: Check that the web page answers
+  ansible.builtin.uri:
+    url: "http://{{ minikube_ip }}:30000/login"
+  register: page
+  until: page.status == 200
+  retries: 20
+  delay: 5
+
+- name: Show where the app is
+  ansible.builtin.debug:
+    msg: "The app is running at http://{{ minikube_ip }}:30000"

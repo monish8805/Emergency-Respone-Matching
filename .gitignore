@@ -2,3 +2,6 @@ node_modules/
 dist/
 .env
 .output/
+
+# ansible vault password
+ansible/.vault_pass

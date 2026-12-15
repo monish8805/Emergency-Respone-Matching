@@ -1,7 +1,16 @@
 ---
-# Deploys the images that Jenkins pushed to Docker Hub onto minikube.
+# Deploys the images that Jenkins pushed to Docker Hub onto minikube, one role per concern:
 #
-#   ansible-playbook ansible/deploy.yml -e dockerhub_user=<name> -e image_tag=<tag>
+#   minikube  start the cluster, enable metrics-server (for the autoscalers), find its IP
+#   secrets   create the namespace and the RabbitMQ / auth secrets from the encrypted vault
+#   app       apply k8s/ with the Docker Hub images, wait for the rollout, check the web page
+#   elk       deploy Elasticsearch, Logstash, Kibana and Filebeat, then import the Kibana dashboard
+#
+#   ansible-playbook ansible/deploy.yml -e dockerhub_user=<name> -e image_tag=<tag> \
+#                    --vault-password-file ansible/.vault_pass
+#
+# Run one part only with --tags, for example --tags elk (a deploy of only the logging stack).
+# The values in ansible/group_vars/all/vault.yml are encrypted with ansible-vault; see ansible/README.md.
 #
 # The files in k8s/ stay unchanged (they still work for local builds with scripts/deploy-k8s.sh).
 # The image names are swapped for the Docker Hub ones while they are applied.
@@ -10,129 +19,8 @@
   connection: local
   gather_facts: false
 
-  vars:
-    image_tag: latest
-    minikube_profile: emergency
-    minikube_memory: 6144 # the ELK stack needs about 2.5 GB of it
-    minikube_cpus: 4
-    project_dir: "{{ playbook_dir }}/.."
-    kubectl: "minikube -p {{ minikube_profile }} kubectl --"
-
-  tasks:
-    - name: Check that the Docker Hub user was given
-      ansible.builtin.assert:
-        that: dockerhub_user is defined and dockerhub_user | length > 0
-        fail_msg: "Pass -e dockerhub_user=<your Docker Hub user name>"
-
-    - name: Check whether minikube is running
-      ansible.builtin.command: minikube -p {{ minikube_profile }} status
-      register: cluster
-      failed_when: false
-      changed_when: false
-
-    - name: Start minikube
-      ansible.builtin.command: >
-        minikube start -p {{ minikube_profile }}
-        --cpus={{ minikube_cpus }} --memory={{ minikube_memory }} --cni=calico
-      when: cluster.rc != 0
-
-    - name: Enable metrics-server (the autoscalers need it)
-      ansible.builtin.command: minikube -p {{ minikube_profile }} addons enable metrics-server
-      changed_when: false
-
-    - name: Create the namespace
-      ansible.builtin.command: "{{ kubectl }} apply -f {{ project_dir }}/k8s/00-namespace.yaml"
-      register: namespace
-      changed_when: "'unchanged' not in namespace.stdout"
-
-    # Secrets are generated on the first deploy and then kept, so no password is stored in git.
-    - name: Create the RabbitMQ secret if it is missing
-      ansible.builtin.shell: |
-        set -euo pipefail
-        {{ kubectl }} -n emergency get secret rabbitmq-credentials >/dev/null 2>&1 && exit 0
-        PASS="$(openssl rand -hex 16)"
-        {{ kubectl }} -n emergency create secret generic rabbitmq-credentials \
-          --from-literal=RABBITMQ_DEFAULT_USER=emergency \
-          --from-literal=RABBITMQ_DEFAULT_PASS="$PASS" \
-          --from-literal=RABBITMQ_URL="amqp://emergency:$PASS@rabbitmq:5672"
-        echo CREATED
-      args:
-        executable: /bin/bash
-      register: rabbit_secret
-      changed_when: "'CREATED' in rabbit_secret.stdout"
-      no_log: true
-
-    - name: Create the auth secret if it is missing
-      ansible.builtin.shell: |
-        set -euo pipefail
-        {{ kubectl }} -n emergency get secret auth-secrets >/dev/null 2>&1 && exit 0
-        umask 077
-        file="$(mktemp)"
-        trap 'rm -f "$file"' EXIT
-        node {{ project_dir }}/scripts/gen-auth-secrets.mjs > "$file"
-        # "console" prints sign-up codes in the auth service log instead of emailing them.
-        echo "EMAIL_PROVIDER=console" >> "$file"
-        {{ kubectl }} -n emergency create secret generic auth-secrets --from-env-file="$file"
-        echo CREATED
-      args:
-        executable: /bin/bash
-      register: auth_secret
-      changed_when: "'CREATED' in auth_secret.stdout"
-      no_log: true
-
-    - name: Apply the Kubernetes files with the Docker Hub images
-      ansible.builtin.shell: |
-        set -euo pipefail
-        sed -e 's#image: emergency/\([a-z-]*\):latest#image: {{ dockerhub_user }}/emergency-\1:{{ image_tag }}#' \
-            -e 's#imagePullPolicy: Never#imagePullPolicy: IfNotPresent#' \
-            "{{ item }}" | {{ kubectl }} apply -f -
-      args:
-        executable: /bin/bash
-      with_fileglob: "{{ project_dir }}/k8s/*.yaml"
-      register: applied
-      changed_when: "'created' in applied.stdout or 'configured' in applied.stdout"
-
-    - name: Deploy the ELK stack
-      ansible.builtin.command: "{{ kubectl }} apply -k {{ project_dir }}/elk"
-      register: logging
-      changed_when: "'created' in logging.stdout or 'configured' in logging.stdout"
-
-    - name: Wait until the ELK stack is ready
-      ansible.builtin.command: "{{ kubectl }} -n logging rollout status {{ item }} --timeout=600s"
-      loop:
-        - deployment/elasticsearch
-        - deployment/logstash
-        - deployment/kibana
-        - daemonset/filebeat
-      changed_when: false
-
-    - name: Wait until everything is ready
-      ansible.builtin.command: "{{ kubectl }} -n emergency rollout status {{ item }} --timeout=600s"
-      loop:
-        - statefulset/rabbitmq
-        - statefulset/coordinator
-        - statefulset/storage-s0
-        - statefulset/storage-s1
-        - statefulset/storage-s2
-        - deployment/auth-service
-        - deployment/request-service
-        - deployment/matching-service
-        - deployment/web
-      changed_when: false
-
-    - name: Get the minikube IP address
-      ansible.builtin.command: minikube -p {{ minikube_profile }} ip
-      register: node_ip
-      changed_when: false
-
-    - name: Check that the web page answers
-      ansible.builtin.uri:
-        url: "http://{{ node_ip.stdout }}:30000/login"
-      register: page
-      until: page.status == 200
-      retries: 20
-      delay: 5
-
-    - name: Show where the app is
-      ansible.builtin.debug:
-        msg: "The app is running at http://{{ node_ip.stdout }}:30000 and Kibana at http://{{ node_ip.stdout }}:30601"
+  roles:
+    - { role: minikube, tags: [minikube] }
+    - { role: secrets, tags: [secrets] }
+    - { role: app, tags: [app] }
+    - { role: elk, tags: [elk] }

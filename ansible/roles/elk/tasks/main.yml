@@ -1,0 +1,42 @@
+---
+- name: Deploy the ELK stack
+  ansible.builtin.command: "{{ kubectl }} apply -k {{ project_dir }}/elk"
+  register: logging
+  changed_when: "'created' in logging.stdout or 'configured' in logging.stdout"
+
+- name: Wait until the ELK stack is ready
+  ansible.builtin.command: "{{ kubectl }} -n logging rollout status {{ item }} --timeout=600s"
+  loop:
+    - deployment/elasticsearch
+    - deployment/logstash
+    - deployment/kibana
+    - daemonset/filebeat
+  changed_when: false
+
+# The data view, the visualizations and the dashboard are kept in git (elk/kibana/dashboard.ndjson) and imported
+# on every deploy, so a new cluster has the dashboard without anyone clicking it together. overwrite=true
+# replaces the old copies, so changing the dashboard in git changes it in Kibana.
+- name: Import the Kibana data view and dashboard
+  ansible.builtin.uri:
+    url: "http://{{ minikube_ip }}:30601/api/saved_objects/_import?overwrite=true"
+    method: POST
+    headers:
+      kbn-xsrf: "true"
+    body_format: form-multipart
+    body:
+      file:
+        filename: dashboard.ndjson
+        mime_type: application/ndjson
+        content: "{{ lookup('ansible.builtin.file', project_dir + '/elk/kibana/dashboard.ndjson') }}"
+    return_content: true
+  register: dashboard
+  until: dashboard.status | default(0) == 200 and (dashboard.json | default({})).success | default(false)
+  retries: 12
+  delay: 10
+  changed_when: true
+
+- name: Show where Kibana is
+  ansible.builtin.debug:
+    msg: >-
+      Kibana: http://{{ minikube_ip }}:30601 ,
+      dashboard: http://{{ minikube_ip }}:30601/app/dashboards#/view/emergency-overview

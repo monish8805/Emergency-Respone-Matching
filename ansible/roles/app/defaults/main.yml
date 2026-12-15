@@ -1,0 +1,3 @@
+---
+image_tag: latest
+# dockerhub_user has no default on purpose: pass -e dockerhub_user=<your Docker Hub user name>

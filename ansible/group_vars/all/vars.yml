@@ -1,0 +1,18 @@
+---
+# Shared by every role.
+minikube_profile: emergency
+project_dir: "{{ playbook_dir }}/.."
+kubectl: "minikube -p {{ minikube_profile }} kubectl --"
+
+# Secrets. The real values are in vault.yml, encrypted with ansible-vault; the roles use these names
+# so a value can be moved to another secret store without touching a role.
+rabbitmq_password: "{{ vault_rabbitmq_password }}"
+jwt_private_key: "{{ vault_jwt_private_key }}"
+jwt_public_key: "{{ vault_jwt_public_key }}"
+admin_email: "{{ vault_admin_email }}"
+admin_password: "{{ vault_admin_password }}"
+admin_phone: "{{ vault_admin_phone }}"
+otp_secret: "{{ vault_otp_secret }}"
+email_provider: "{{ vault_email_provider }}" # "console" prints sign-up codes in the auth log, "brevo" emails them
+brevo_api_key: "{{ vault_brevo_api_key }}"
+brevo_sender_email: "{{ vault_brevo_sender_email }}"
