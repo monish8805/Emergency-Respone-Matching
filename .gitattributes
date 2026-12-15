@@ -1,0 +1,2 @@
+# Shell scripts run in Linux containers and on the Jenkins machine: always LF, even when checked out on Windows.
+*.sh text eol=lf

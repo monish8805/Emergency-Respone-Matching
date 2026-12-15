@@ -407,6 +407,18 @@ services:
     ports:
       - "127.0.0.1:5601:5601"
 
+  # Imports the Kibana data view and dashboard once Kibana is up, then exits.
+  # Open http://localhost:5601/app/dashboards#/view/emergency-overview
+  kibana-setup:
+    profiles: [elk]
+    restart: "no"
+    image: curlimages/curl:8.11.1
+    depends_on: [kibana]
+    entrypoint: ["sh", "/import.sh"]
+    volumes:
+      - ./elk/kibana/import.sh:/import.sh:ro
+      - ./elk/kibana/dashboard.ndjson:/dashboard.ndjson:ro
+
   filebeat:
     <<: *service
     profiles: [elk]
