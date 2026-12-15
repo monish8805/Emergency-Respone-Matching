@@ -2,7 +2,7 @@ import { createFileRoute } from "@tanstack/react-router";
 import { getStats, listResources } from "../api";
 import { ProviderStatistics } from "../components/Charts";
 import { Layout } from "../components/Layout";
-import { EmptyRow, Messages, Pager, SavedNote, Status, ResourceActions, freeOf, shortId, useAction, usePages } from "../components/common";
+import { EmptyRow, Messages, Pager, SavedNote, Status, ResourceActions, TypeName, freeOf, shortId, useAction, usePages } from "../components/common";
 import { userWithRole } from "../guard";
 import { useSaved } from "../offline/client";
 
@@ -41,7 +41,9 @@ function ProviderDashboard() {
             {mine.length === 0 && <EmptyRow columns={6} loading={resources.isPending} error={resources.error} text="No resources registered." />}
             {mine.map((r) => (
               <tr key={r.id}>
-                <td>{r.type}</td>
+                <td>
+                  <TypeName of={r.type} />
+                </td>
                 <td>
                   {freeOf(r)} / {r.capacity ?? 1}
                 </td>

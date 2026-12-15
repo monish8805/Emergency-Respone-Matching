@@ -1,8 +1,8 @@
 import { createFileRoute } from "@tanstack/react-router";
-import { getStats, REQUEST_NEXT, listRequests } from "../api";
+import { getStats, nextStatuses, listRequests } from "../api";
 import { RequesterStatistics } from "../components/Charts";
 import { Layout } from "../components/Layout";
-import { Amount, EmptyRow, Messages, Pager, SavedNote, Status, Contact, useAction, usePages } from "../components/common";
+import { Amount, EmptyRow, Messages, Pager, SavedNote, Stage, Status, Contact, useAction, usePages } from "../components/common";
 import { userWithRole } from "../guard";
 import { useSaved } from "../offline/client";
 
@@ -54,6 +54,7 @@ function RequesterDashboard() {
                 </td>
                 <td>
                   <Status value={r.status} />
+                  <Stage of={r} />
                 </td>
                 <td>
                   <Contact of={r.contact} />
@@ -61,7 +62,7 @@ function RequesterDashboard() {
                 </td>
                 <td>{new Date(r.createdAt).toLocaleString()}</td>
                 <td className="buttons">
-                  {REQUEST_NEXT[r.status].includes("CANCELLED") && (
+                  {nextStatuses(r).includes("CANCELLED") && (
                     <button
                       className="secondary"
                       onClick={() =>

@@ -1,20 +1,24 @@
 import { createServerFn } from "@tanstack/react-start";
 
-export const RESOURCE_TYPES = ["water", "food", "medicine", "transportation", "shelter"] as const;
-export type ResourceType = (typeof RESOURCE_TYPES)[number];
+// The category (slug) of a request or resource. The list is managed by the administrator: see Category.
+export type ResourceType = string;
 
 export const REQUEST_STATUSES = ["PENDING", "ASSIGNED", "IN_PROGRESS", "COMPLETED", "CANCELLED"] as const;
 export type RequestStatus = (typeof REQUEST_STATUSES)[number];
 
 // What a request may be changed to by hand. Keep in sync with REQUEST_TRANSITIONS in
 // shared/src/transitions.ts (the API enforces it; this only decides what the dropdown offers).
-export const REQUEST_NEXT: Record<RequestStatus, readonly RequestStatus[]> = {
+const REQUEST_NEXT: Record<RequestStatus, readonly RequestStatus[]> = {
   PENDING: ["CANCELLED"],
   ASSIGNED: ["IN_PROGRESS", "COMPLETED", "CANCELLED"],
   IN_PROGRESS: ["COMPLETED", "CANCELLED"],
   COMPLETED: [],
   CANCELLED: [],
 };
+
+// The delivery can only be started once the provider has accepted the match; cancelling is always possible.
+export const nextStatuses = (r: { status: RequestStatus; acceptedAt?: string }): readonly RequestStatus[] =>
+  r.status === "ASSIGNED" && !r.acceptedAt ? ["CANCELLED"] : REQUEST_NEXT[r.status];
 
 export const RESOURCE_STATUSES = ["AVAILABLE", "ASSIGNED", "UNAVAILABLE"] as const;
 export type ResourceStatus = (typeof RESOURCE_STATUSES)[number];
@@ -30,6 +34,8 @@ export interface EmergencyRequest {
   status: RequestStatus;
   resourceId: string | null;
   severity?: Severity;
+  // Set when the provider accepted. The request stays ASSIGNED until the admin starts and finishes the delivery.
+  acceptedAt?: string;
   quantity?: number;
   peopleAffected?: number | null;
   requestedQuantity?: number;
@@ -166,6 +172,30 @@ export interface Stats {
 
 export const getStats = createServerFn({ method: "GET" }).handler(() => call<Stats>("/stats"));
 
+// A removed category (active: false) is not offered for anything new, but still names the records that used it.
+export interface Category {
+  slug: string;
+  label: string;
+  description?: string;
+  active: boolean;
+  createdAt: string;
+  retiredAt?: string;
+}
+
+export const listCategories = createServerFn({ method: "GET" }).handler(() => call<{ items: Category[] }>("/categories"));
+
+export const addCategory = createServerFn({ method: "POST" })
+  .validator((d: { label: string; description?: string }) => d)
+  .handler(({ data }) => call<Category>("/categories", "POST", data));
+
+// Delete hides the category from new requests and resources and keeps the history. `permanent` erases a
+// deleted category that nothing ever used.
+export const removeCategory = createServerFn({ method: "POST" })
+  .validator((d: { slug: string; permanent?: boolean }) => d)
+  .handler(({ data }) =>
+    call<Category | { slug: string; erased: true }>(`/categories/${encodeURIComponent(data.slug)}${data.permanent ? "?permanent=true" : ""}`, "DELETE"),
+  );
+
 export interface Account {
   id: string;
   email: string;
@@ -183,18 +213,6 @@ export const setUserStatus = createServerFn({ method: "POST" })
   .handler(({ data }) =>
     call<{ user: Account }>(`/admin/users/${encodeURIComponent(data.id)}/status`, "PUT", { status: data.status }, "auth"),
   );
-
-export interface Candidate {
-  id: string;
-  location: string;
-  capacity: number;
-  free: number;
-  distanceKm: number | null;
-}
-
-export const listMatching = createServerFn({ method: "GET" }).handler(() =>
-  call<{ items: Array<{ request: EmergencyRequest; candidates: Candidate[] }> }>("/matching"),
-);
 
 export interface Cluster {
   coordinators: Array<{ name: string; reachable: boolean; leader: boolean; epoch: number | null }>;

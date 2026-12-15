@@ -1,8 +1,9 @@
 import { useState } from "react";
 import { createFileRoute } from "@tanstack/react-router";
-import { REQUEST_STATUSES, RESOURCE_TYPES, SEVERITIES, listFeed } from "../api";
+import { REQUEST_STATUSES, SEVERITIES, listFeed } from "../api";
+import { useCategories } from "../components/categories";
 import { Layout } from "../components/Layout";
-import { EmptyRow, Pager, SavedNote, Status, usePages } from "../components/common";
+import { EmptyRow, Pager, SavedNote, Status, TypeName, usePages } from "../components/common";
 import { signedInUser } from "../guard";
 import { useSaved } from "../offline/client";
 
@@ -13,14 +14,25 @@ export const Route = createFileRoute("/feed")({
 
 function Feed() {
   const { user } = Route.useRouteContext();
+  // The body is a child of Layout: the categories are provided by Layout, so they can only be read below it.
+  return (
+    <Layout user={user}>
+      <FeedBody userId={user.id} />
+    </Layout>
+  );
+}
+
+function FeedBody({ userId }: { userId: string }) {
   const pages = usePages();
   const [filter, setFilter] = useState({ type: "", severity: "", status: "" });
-  const feed = useSaved(user.id, ["feed", filter.type, filter.severity, filter.status, pages.cursor ?? null], () =>
+  const feed = useSaved(userId, ["feed", filter.type, filter.severity, filter.status, pages.cursor ?? null], () =>
     listFeed({ data: { ...filter, cursor: pages.cursor } }),
   );
   const items = feed.data?.items ?? [];
+  // Deleted categories stay in the filter: their requests are still part of the history.
+  const typeOptions = useCategories().all.map((c) => ({ value: c.slug, label: c.active ? c.label : `${c.label} (deleted)` }));
 
-  const choose = (name: keyof typeof filter, label: string, options: readonly string[], all: string) => (
+  const choose = (name: keyof typeof filter, label: string, options: ReadonlyArray<string | { value: string; label: string }>, all: string) => (
     <label>
       {label}
       <select
@@ -31,23 +43,31 @@ function Feed() {
         }}
       >
         <option value="">{all}</option>
-        {options.map((o) => (
-          <option key={o} value={o}>
-            {o}
-          </option>
-        ))}
+        {options.map((o) => {
+          const { value, label } = typeof o === "string" ? { value: o, label: o } : o;
+          return (
+            <option key={value} value={value}>
+              {label}
+            </option>
+          );
+        })}
       </select>
     </label>
   );
 
   return (
-    <Layout user={user}>
+    <>
       <section>
-        <h2>Public emergency feed{feed.data ? ` (${feed.data.total})` : ""}</h2>
+        <h2>Waiting for a resource{feed.data ? ` (${feed.data.total})` : ""}</h2>
+        <p className="muted">
+          Emergency requests that have no resource yet, so everyone can see where help is still needed. It shows only the type, severity, status,
+          a general area and the time: no names, details or contact information. Requests that are already matched are not listed here; pick
+          another status in the filter to see them.
+        </p>
         <div className="filters">
-          {choose("type", "Type", RESOURCE_TYPES, "All types")}
+          {choose("type", "Type", typeOptions, "All types")}
           {choose("severity", "Severity", SEVERITIES, "All severities")}
-          {choose("status", "Status", REQUEST_STATUSES, "All open")}
+          {choose("status", "Status", REQUEST_STATUSES, "Waiting (pending)")}
         </div>
         <SavedNote at={feed.savedAt} />
         <table>
@@ -64,7 +84,9 @@ function Feed() {
             {items.length === 0 && <EmptyRow columns={5} loading={feed.isPending} error={feed.error} text="Nothing to show." />}
             {items.map((r) => (
               <tr key={r.ref}>
-                <td>{r.type}</td>
+                <td>
+                  <TypeName of={r.type} />
+                </td>
                 <td>{r.severity}</td>
                 <td>{r.area}</td>
                 <td>
@@ -77,6 +99,6 @@ function Feed() {
         </table>
         <Pager pages={pages} data={feed.data} />
       </section>
-    </Layout>
+    </>
   );
 }

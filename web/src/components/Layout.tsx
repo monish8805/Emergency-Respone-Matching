@@ -4,6 +4,8 @@ import { useMutation } from "@tanstack/react-query";
 import { ROLE_LABEL, logout } from "../auth";
 import type { SessionUser } from "../auth.server";
 import { HOME } from "../guard";
+import { CategoriesProvider } from "./categories";
+import { toggleFullScreen, useFullScreen } from "./fullscreen";
 import { discard, eraseLocalData, prepareOffline, rememberUser, rememberedUser, useOutbox } from "../offline/client";
 import type { Action } from "../offline/sync";
 
@@ -21,14 +23,26 @@ function describe(action: Action): string {
       return action.answer === "accept" ? "Accept assignment" : "Decline assignment";
     case "match":
       return "Look for a match";
-    case "assign":
-      return "Assign a resource";
   }
+}
+
+// Four corners pointing out to go full screen, in to leave it.
+function FullScreenIcon({ exit }: { exit: boolean }) {
+  return (
+    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      {exit ? (
+        <path d="M9 3v4a2 2 0 0 1-2 2H3M15 3v4a2 2 0 0 0 2 2h4M9 21v-4a2 2 0 0 0-2-2H3M15 21v-4a2 2 0 0 1 2-2h4" />
+      ) : (
+        <path d="M3 9V5a2 2 0 0 1 2-2h4M21 9V5a2 2 0 0 0-2-2h-4M3 15v4a2 2 0 0 0 2 2h4M21 15v4a2 2 0 0 1-2 2h-4" />
+      )}
+    </svg>
+  );
 }
 
 export function Layout({ user, children }: { user: SessionUser; children: ReactNode }) {
   const navigate = useNavigate();
   const router = useRouter();
+  const full = useFullScreen();
   const { items, online } = useOutbox(user.id);
   const waiting = items.filter((i) => !i.error);
   const refused = items.filter((i) => i.error);
@@ -39,7 +53,7 @@ export function Layout({ user, children }: { user: SessionUser; children: ReactN
       const before = rememberedUser();
       if (before && before.id !== user.id) await eraseLocalData();
       rememberUser(user);
-      const pages = [HOME[user.role], "/feed", ...(user.role === "REQUESTER" ? (["/new-request"] as const) : user.role === "RESOURCE_PROVIDER" ? (["/assignments", "/new-resource"] as const) : (["/all-requests", "/all-resources", "/users", "/matching"] as const))];
+      const pages = [HOME[user.role], "/feed", ...(user.role === "REQUESTER" ? (["/new-request"] as const) : user.role === "RESOURCE_PROVIDER" ? (["/assignments", "/new-resource"] as const) : (["/all-requests", "/all-resources", "/users", "/categories"] as const))];
       for (const to of pages) await router.preloadRoute({ to }).catch(() => {});
       await prepareOffline(pages);
     })().catch((error) => console.error(`[app] offline setup failed: ${String(error)}`));
@@ -64,6 +78,15 @@ export function Layout({ user, children }: { user: SessionUser; children: ReactN
             <h1>Emergency Response Matching</h1>
             <span className="who">
               {user.name} · {ROLE_LABEL[user.role]}
+              <button
+                type="button"
+                className="icon-btn"
+                onClick={toggleFullScreen}
+                title={full ? "Exit full screen (Esc)" : "Full screen"}
+                aria-label={full ? "Exit full screen" : "Full screen"}
+              >
+                <FullScreenIcon exit={full} />
+              </button>
               <button type="button" onClick={() => signOut.mutate()} disabled={signOut.isPending}>
                 Sign out
               </button>
@@ -76,10 +99,10 @@ export function Layout({ user, children }: { user: SessionUser; children: ReactN
             {user.role === "RESOURCE_PROVIDER" && <Link to="/new-resource">Register resource</Link>}
             {user.role === "ADMIN" && (
               <>
-                <Link to="/all-requests">Requests</Link>
+                <Link to="/all-requests">Requests &amp; deliveries</Link>
                 <Link to="/all-resources">Resources</Link>
+                <Link to="/categories">Categories</Link>
                 <Link to="/users">Users</Link>
-                <Link to="/matching">Manual matching</Link>
                 <Link to="/system">Live system</Link>
               </>
             )}
@@ -103,7 +126,7 @@ export function Layout({ user, children }: { user: SessionUser; children: ReactN
           </button>
         </div>
       ))}
-      {children}
+      <CategoriesProvider userId={user.id}>{children}</CategoriesProvider>
       </main>
     </>
   );

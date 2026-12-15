@@ -1,7 +1,7 @@
 import { createFileRoute } from "@tanstack/react-router";
-import { REQUEST_NEXT, listRequests } from "../api";
+import { nextStatuses, listRequests } from "../api";
 import { Layout } from "../components/Layout";
-import { Amount, EmptyRow, Messages, Pager, SavedNote, shortId, useAction, usePages } from "../components/common";
+import { Amount, EmptyRow, Messages, Pager, SavedNote, Stage, shortId, useAction, usePages } from "../components/common";
 import { userWithRole } from "../guard";
 import { useSaved } from "../offline/client";
 
@@ -21,7 +21,7 @@ function AllRequests() {
     <Layout user={user}>
       <Messages error={action.error} notice={action.notice} />
       <section>
-        <h2>Requests{requests.data ? ` (${requests.data.total})` : ""}</h2>
+        <h2>Requests &amp; deliveries{requests.data ? ` (${requests.data.total})` : ""}</h2>
         <SavedNote at={requests.savedAt} />
         <table>
           <thead>
@@ -49,15 +49,16 @@ function AllRequests() {
                   <select
                     className={`status ${r.status}`}
                     value={r.status}
-                    disabled={REQUEST_NEXT[r.status].length === 0}
+                    disabled={nextStatuses(r).length === 0}
                     onChange={(e) => void action.run({ kind: "requestStatus", id: r.id, status: e.target.value })}
                   >
-                    {[r.status, ...REQUEST_NEXT[r.status]].map((s) => (
+                    {[r.status, ...nextStatuses(r)].map((s) => (
                       <option key={s} value={s}>
                         {s}
                       </option>
                     ))}
                   </select>
+                  <Stage of={r} />
                 </td>
                 <td className="mono">{r.resourceId ? shortId(r.resourceId) : "—"}</td>
                 <td>{new Date(r.createdAt).toLocaleString()}</td>
