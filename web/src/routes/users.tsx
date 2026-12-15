@@ -25,6 +25,16 @@ function Users() {
       <section>
         <h2>Users{users.data ? ` (${users.data.total})` : ""}</h2>
         <SavedNote at={users.savedAt} />
+        {users.data && (
+          <p className="muted">
+            {(["ADMIN", "REQUESTER", "RESOURCE_PROVIDER"] as const)
+              .map((role) => `${accounts.filter((a) => a.role === role).length} ${ROLE_LABEL[role].toLowerCase()}s`)
+              .join(" · ")}
+            {" — "}
+            {accounts.filter((a) => a.status === "ACTIVE").length} active, {accounts.filter((a) => a.status === "SUSPENDED").length} suspended,{" "}
+            {accounts.filter((a) => a.status === "UNVERIFIED").length} unverified
+          </p>
+        )}
         <table>
           <thead>
             <tr>

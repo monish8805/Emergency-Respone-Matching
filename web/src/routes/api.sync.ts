@@ -25,8 +25,6 @@ function toCall(id: string, action: Action): Call | null {
     case "answer":
       if (action.answer !== "accept" && action.answer !== "reject") return null;
       return { method: "POST", path: `/assignments/${seg(action.requestId)}/${action.answer}`, body: { resourceId: action.resourceId } };
-    case "assign":
-      return { method: "POST", path: `/matching/${seg(action.requestId)}`, body: { resourceId: action.resourceId } };
     case "match":
       return { method: "POST", path: `/match/${seg(action.id)}` };
     default:

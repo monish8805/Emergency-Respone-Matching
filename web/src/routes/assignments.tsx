@@ -1,7 +1,7 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { listAssignments } from "../api";
 import { Layout } from "../components/Layout";
-import { Amount, EmptyRow, Messages, SavedNote, Status, Contact, shortId, useAction } from "../components/common";
+import { Amount, EmptyRow, Messages, SavedNote, Stage, Status, Contact, shortId, useAction } from "../components/common";
 import { userWithRole } from "../guard";
 import { useSaved } from "../offline/client";
 
@@ -52,13 +52,14 @@ function Assignments() {
                 <td>{r.details || "—"}</td>
                 <td>
                   <Status value={r.status} />
+                  <Stage of={r} />
                 </td>
                 <td>
                   <Contact of={r.contact} />
                 </td>
                 <td className="mono">{r.resourceId ? shortId(r.resourceId) : "—"}</td>
                 <td className="buttons">
-                  {r.status === "ASSIGNED" && r.resourceId && (
+                  {r.status === "ASSIGNED" && !r.acceptedAt && r.resourceId && (
                     <>
                       <button
                         onClick={() =>
@@ -77,11 +78,7 @@ function Assignments() {
                       </button>
                     </>
                   )}
-                  {r.status === "IN_PROGRESS" && (
-                    <button onClick={() => void action.run({ kind: "requestStatus", id: r.id, status: "COMPLETED" }, "Marked as completed")}>
-                      Mark completed
-                    </button>
-                  )}
+                  {(r.acceptedAt || r.status === "IN_PROGRESS") && <span className="muted">The admin runs the delivery from here</span>}
                 </td>
               </tr>
             ))}

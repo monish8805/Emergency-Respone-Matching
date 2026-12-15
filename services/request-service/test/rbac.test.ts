@@ -186,14 +186,15 @@ describe("provider ownership", () => {
     expect((await as(ctx, root).get("/resources")).body.total).toBe(2);
   });
 
-  it("does not let another provider change a resource, but lets the owner and an admin", async () => {
+  it("lets only the owner change a resource: not another provider, a requester or even an admin", async () => {
     const ctx = setup();
     const r = await newResource(ctx, pat);
     await as(ctx, quinn).put(`/resources/${r.id}/status`).send({ status: "UNAVAILABLE" }).expect(403);
     await as(ctx, alice).put(`/resources/${r.id}/status`).send({ status: "UNAVAILABLE" }).expect(403);
     expect((await ctx.store.get<Resource>(resourceKey(r.id)))!.status).toBe("AVAILABLE");
     await as(ctx, pat).put(`/resources/${r.id}/status`).send({ status: "UNAVAILABLE" }).expect(200);
-    await as(ctx, root).put(`/resources/${r.id}/status`).send({ status: "AVAILABLE" }).expect(200);
+    await as(ctx, root).put(`/resources/${r.id}/status`).send({ status: "AVAILABLE" }).expect(403);
+    expect((await ctx.store.get<Resource>(resourceKey(r.id)))!.status).toBe("UNAVAILABLE");
   });
 
   it("does not let a provider mark a resource ASSIGNED by hand", async () => {
@@ -234,18 +235,26 @@ describe("accepting and declining assignments", () => {
     expect((await ctx.store.get<EmergencyRequest>(requestKey(req.id)))!.status).toBe("ASSIGNED");
   });
 
-  it("starts the work on accept, and completes it only after that", async () => {
+  it("accepting keeps the request ASSIGNED; the administrator then runs the delivery, never the provider", async () => {
     const ctx = setup();
     const { req, resource } = await assigned(ctx);
-    await as(ctx, pat).put(`/requests/${req.id}/status`).send({ status: "COMPLETED" }).expect(409); // not accepted yet
+    // before the provider has answered, nobody can start it
+    await as(ctx, root).put(`/requests/${req.id}/status`).send({ status: "IN_PROGRESS" }).expect(409);
 
     const accepted = await as(ctx, pat).post(`/assignments/${req.id}/accept`).expect(200);
-    expect(accepted.body.status).toBe("IN_PROGRESS");
+    expect(accepted.body.status).toBe("ASSIGNED");
+    expect(accepted.body.acceptedAt).toBeTruthy();
     await as(ctx, pat).post(`/assignments/${req.id}/accept`).expect(200); // answering twice is harmless
-    await as(ctx, quinn).put(`/requests/${req.id}/status`).send({ status: "COMPLETED" }).expect(403);
-    await as(ctx, pat).put(`/requests/${req.id}/status`).send({ status: "CANCELLED" }).expect(403); // providers do not cancel
 
-    const done = await as(ctx, pat).put(`/requests/${req.id}/status`).send({ status: "COMPLETED" }).expect(200);
+    // the provider (owner or not) has no say over the stages; neither has the requester beyond cancelling
+    for (const status of ["IN_PROGRESS", "COMPLETED", "CANCELLED"]) {
+      await as(ctx, pat).put(`/requests/${req.id}/status`).send({ status }).expect(403);
+    }
+    await as(ctx, quinn).put(`/requests/${req.id}/status`).send({ status: "COMPLETED" }).expect(403);
+    await as(ctx, alice).put(`/requests/${req.id}/status`).send({ status: "COMPLETED" }).expect(403);
+
+    expect((await as(ctx, root).put(`/requests/${req.id}/status`).send({ status: "IN_PROGRESS" }).expect(200)).body.status).toBe("IN_PROGRESS");
+    const done = await as(ctx, root).put(`/requests/${req.id}/status`).send({ status: "COMPLETED" }).expect(200);
     expect(done.body.status).toBe("COMPLETED");
     expect((await ctx.store.get<Resource>(resourceKey(resource.id)))!.status).toBe("AVAILABLE"); // given back
   });

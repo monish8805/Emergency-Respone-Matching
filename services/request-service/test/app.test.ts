@@ -131,7 +131,7 @@ describe("request service", () => {
       const req = await request(app).post("/requests").send({ type: "water", location: "A" }).expect(201);
       // What the matching service does:
       await store.put(resourceKey(res.body.id), { ...res.body, status: "ASSIGNED", availability: false, assignedRequestId: req.body.id, claims: { [req.body.id]: 1 } });
-      await store.put(requestKey(req.body.id), { ...req.body, status: "ASSIGNED", resourceId: res.body.id });
+      await store.put(requestKey(req.body.id), { ...req.body, status: "ASSIGNED", resourceId: res.body.id, acceptedAt: new Date().toISOString() });
 
       await request(app).put(`/requests/${req.body.id}/status`).send({ status: final }).expect(200);
       const freed = await store.get<Resource>(resourceKey(res.body.id));
@@ -209,6 +209,9 @@ describe("request service", () => {
         return ok;
       };
       const app = createTestApp({ store: flaky, publishMatch: async () => {} });
+      fail = false;
+      await request(app).get("/categories").expect(200); // creates the starting categories
+      fail = true;
       const key = "retry-after-503-1";
       await request(app).post("/requests").set("Idempotency-Key", key).send(body).expect(503);
       fail = false;

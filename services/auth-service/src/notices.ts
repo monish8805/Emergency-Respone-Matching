@@ -30,7 +30,8 @@ export async function sendNotices(store: KeyValueStore, mailer: NoticeMailer, ap
     .map((e) => e.value)
     .filter((r) => r.resourceId && (r.status === "ASSIGNED" || r.status === "IN_PROGRESS"))
     .map((request) => {
-      const kind = request.status === "ASSIGNED" ? ("assigned" as const) : ("accepted" as const);
+      // "accepted" once the provider said yes (the request then stays ASSIGNED until the admin starts it).
+      const kind = request.status === "ASSIGNED" && !request.acceptedAt ? ("assigned" as const) : ("accepted" as const);
       return { request, kind, key: `notice:${kind}:${request.id}:${request.resourceId}` };
     });
 

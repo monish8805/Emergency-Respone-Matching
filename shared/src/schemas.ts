@@ -1,6 +1,7 @@
 import { z } from "zod";
-import { REQUEST_TYPES, REQUEST_STATUSES, RESOURCE_STATUSES, SEVERITIES } from "./types";
+import { REQUEST_STATUSES, RESOURCE_STATUSES, SEVERITIES } from "./types";
 import { parseCoordinates } from "./geo";
+import { MAX_LABEL, isCategorySlug } from "./categories";
 
 // A location is valid coordinates ("12.97, 77.59") or a zone name made of letters, digits, spaces
 // and . ' _ - that starts with a letter. Anything that merely looks like coordinates but is out of
@@ -30,7 +31,8 @@ export const locationSchema = z
   });
 
 export const createRequestSchema = z.object({
-  type: z.enum(REQUEST_TYPES),
+  // Whether the category exists and is still offered is checked by the route, which has the store.
+  type: z.string().refine(isCategorySlug, "not a valid category"),
   location: locationSchema,
   details: z.string().max(2000).default(""),
   severity: z.enum(SEVERITIES).default("MEDIUM"),
@@ -38,12 +40,18 @@ export const createRequestSchema = z.object({
   peopleAffected: z.number().int().min(0).max(10_000_000).optional(),
 });
 
+export const createCategorySchema = z.object({
+  label: z.string().trim().min(2).max(MAX_LABEL),
+  description: z.string().trim().max(200).default(""),
+});
+
 export const requestStatusSchema = z.object({
   status: z.enum(REQUEST_STATUSES),
 });
 
 export const registerResourceSchema = z.object({
-  type: z.enum(REQUEST_TYPES),
+  // Whether the category exists and is still offered is checked by the route, which has the store.
+  type: z.string().refine(isCategorySlug, "not a valid category"),
   location: locationSchema,
   availability: z.boolean().default(true),
   capacity: z.number().int().min(1).max(100_000).default(1),

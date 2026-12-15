@@ -1,5 +1,7 @@
-export const REQUEST_TYPES = ["water", "food", "medicine", "transportation", "shelter"] as const;
-export type RequestType = (typeof REQUEST_TYPES)[number];
+// The category of a request or resource: the slug of a category an administrator manages (see
+// categories.ts). The five below are only the categories created on first start.
+export const DEFAULT_CATEGORY_SLUGS = ["water", "food", "medicine", "transportation", "shelter"] as const;
+export type RequestType = string;
 
 export const SEVERITIES = ["CRITICAL", "HIGH", "MEDIUM", "LOW"] as const;
 export type Severity = (typeof SEVERITIES)[number];
@@ -24,6 +26,10 @@ export interface EmergencyRequest {
   // do not have them, so every reader treats a missing value as the default noted here.
   // Who created the request (REQUESTER user id). Missing: only an ADMIN can modify it.
   ownerId?: string | null;
+  // Set when the provider accepted the match. The request stays ASSIGNED until the administrator starts
+  // the delivery (IN_PROGRESS) and finishes it (COMPLETED); the provider never changes those stages.
+  // Cleared whenever the request goes back to PENDING.
+  acceptedAt?: string;
   severity?: Severity; // missing = MEDIUM
   quantity?: number; // units needed, missing = 1
   peopleAffected?: number | null;

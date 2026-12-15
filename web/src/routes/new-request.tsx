@@ -1,8 +1,8 @@
 import { useState, type FormEvent } from "react";
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
-import { SEVERITIES, type ResourceType, type Severity } from "../api";
+import { SEVERITIES, type Severity } from "../api";
 import { Layout } from "../components/Layout";
-import { Messages, TypeSelect, useAction } from "../components/common";
+import { Messages, TypeSelect, useAction, useChosenType } from "../components/common";
 import { userWithRole } from "../guard";
 
 export const Route = createFileRoute("/new-request")({
@@ -32,7 +32,8 @@ function NewRequest() {
 }
 
 function RequestForm({ busy, onSubmit }: { busy: boolean; onSubmit: (body: Record<string, unknown>) => Promise<boolean> }) {
-  const [type, setType] = useState<ResourceType>("water");
+  const [picked, setType] = useState("");
+  const type = useChosenType(picked);
   const [severity, setSeverity] = useState<Severity>("MEDIUM");
   const [quantity, setQuantity] = useState("1");
   const [people, setPeople] = useState("");
@@ -86,7 +87,7 @@ function RequestForm({ busy, onSubmit }: { busy: boolean; onSubmit: (body: Recor
         Details
         <textarea value={details} onChange={(e) => setDetails(e.target.value)} placeholder="Need drinking water for 20 people" rows={3} />
       </label>
-      <button type="submit" disabled={busy}>
+      <button type="submit" disabled={busy || !type}>
         {busy ? "Submitting…" : "Submit request"}
       </button>
     </form>

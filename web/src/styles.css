@@ -151,3 +151,24 @@ input.code { font-size: 1.5rem; letter-spacing: 8px; text-align: center; }
 .events { margin: 0; padding: 0; list-style: none; font-family: ui-monospace, monospace; font-size: .85rem; white-space: pre-wrap; }
 .events li { padding: 8px 0; border-bottom: 1px solid var(--line); }
 code { background: var(--off-white); padding: 2px 6px; border-radius: 4px; }
+
+/* Page heading with an action on the right, and the side panel that opens from it */
+.section-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; margin-bottom: 20px; }
+.section-head h2, .section-head p { margin: 0; }
+.section-head p { margin-top: 4px; }
+.drawer-backdrop { position: fixed; inset: 0; z-index: 50; display: flex; justify-content: flex-end; background: rgba(31, 27, 26, .45); animation: fade .2s ease; }
+.drawer { display: flex; flex-direction: column; width: min(480px, 100vw); height: 100%; background: var(--white); box-shadow: -8px 0 30px rgba(31, 27, 26, .2); animation: slide-in .25s ease; }
+.drawer-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; padding: 24px 28px; border-bottom: 1px solid var(--line); }
+.drawer-head h2, .drawer-head p { margin: 0; }
+.drawer-head p { margin-top: 4px; }
+.drawer-close { padding: 0 10px; font-size: 1.8rem; line-height: 1.2; color: var(--muted); background: none; }
+.drawer-close:hover { color: var(--text); background: var(--off-white-soft); }
+.drawer form { display: flex; flex: 1; flex-direction: column; min-height: 0; padding: 0; background: none; border: 0; border-radius: 0; box-shadow: none; }
+.drawer-body { flex: 1; padding: 28px; overflow-y: auto; }
+.drawer-foot { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; padding: 18px 28px; border-top: 1px solid var(--line); background: var(--white); }
+@keyframes slide-in { from { transform: translateX(100%); } to { transform: none; } }
+@keyframes fade { from { opacity: 0; } to { opacity: 1; } }
+@media (prefers-reduced-motion: reduce) { .drawer, .drawer-backdrop { animation: none; } }
+
+/* The full-screen button in the top bar: an icon, square */
+.who .icon-btn { display: inline-flex; align-items: center; justify-content: center; padding: 8px 10px; }

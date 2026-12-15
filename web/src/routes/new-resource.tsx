@@ -1,8 +1,7 @@
 import { useState, type FormEvent } from "react";
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
-import type { ResourceType } from "../api";
 import { Layout } from "../components/Layout";
-import { Messages, TypeSelect, useAction } from "../components/common";
+import { Messages, TypeSelect, useAction, useChosenType } from "../components/common";
 import { userWithRole } from "../guard";
 
 export const Route = createFileRoute("/new-resource")({
@@ -32,7 +31,8 @@ function NewResource() {
 }
 
 function ResourceForm({ busy, onSubmit }: { busy: boolean; onSubmit: (body: Record<string, unknown>) => Promise<boolean> }) {
-  const [type, setType] = useState<ResourceType>("water");
+  const [picked, setType] = useState("");
+  const type = useChosenType(picked);
   const [capacity, setCapacity] = useState("1");
   const [location, setLocation] = useState("");
   const [availability, setAvailability] = useState(true);
@@ -62,7 +62,7 @@ function ResourceForm({ busy, onSubmit }: { busy: boolean; onSubmit: (body: Reco
         <input type="checkbox" checked={availability} onChange={(e) => setAvailability(e.target.checked)} />
         Available now
       </label>
-      <button type="submit" disabled={busy}>
+      <button type="submit" disabled={busy || !type}>
         {busy ? "Registering…" : "Register resource"}
       </button>
     </form>

@@ -14,10 +14,10 @@ import { Route as AdminRouteImport } from './routes/admin'
 import { Route as AllRequestsRouteImport } from './routes/all-requests'
 import { Route as AllResourcesRouteImport } from './routes/all-resources'
 import { Route as AssignmentsRouteImport } from './routes/assignments'
+import { Route as CategoriesRouteImport } from './routes/categories'
 import { Route as FeedRouteImport } from './routes/feed'
 import { Route as ForgotPasswordRouteImport } from './routes/forgot-password'
 import { Route as LoginRouteImport } from './routes/login'
-import { Route as MatchingRouteImport } from './routes/matching'
 import { Route as NewRequestRouteImport } from './routes/new-request'
 import { Route as NewResourceRouteImport } from './routes/new-resource'
 import { Route as ProviderRouteImport } from './routes/provider'
@@ -52,6 +52,11 @@ const AssignmentsRoute = AssignmentsRouteImport.update({
   path: '/assignments',
   getParentRoute: () => rootRouteImport,
 } as any)
+const CategoriesRoute = CategoriesRouteImport.update({
+  id: '/categories',
+  path: '/categories',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const FeedRoute = FeedRouteImport.update({
   id: '/feed',
   path: '/feed',
@@ -65,11 +70,6 @@ const ForgotPasswordRoute = ForgotPasswordRouteImport.update({
 const LoginRoute = LoginRouteImport.update({
   id: '/login',
   path: '/login',
-  getParentRoute: () => rootRouteImport,
-} as any)
-const MatchingRoute = MatchingRouteImport.update({
-  id: '/matching',
-  path: '/matching',
   getParentRoute: () => rootRouteImport,
 } as any)
 const NewRequestRoute = NewRequestRouteImport.update({
@@ -119,10 +119,10 @@ export interface FileRoutesByFullPath {
   '/all-requests': typeof AllRequestsRoute
   '/all-resources': typeof AllResourcesRoute
   '/assignments': typeof AssignmentsRoute
+  '/categories': typeof CategoriesRoute
   '/feed': typeof FeedRoute
   '/forgot-password': typeof ForgotPasswordRoute
   '/login': typeof LoginRoute
-  '/matching': typeof MatchingRoute
   '/new-request': typeof NewRequestRoute
   '/new-resource': typeof NewResourceRoute
   '/provider': typeof ProviderRoute
@@ -138,10 +138,10 @@ export interface FileRoutesByTo {
   '/all-requests': typeof AllRequestsRoute
   '/all-resources': typeof AllResourcesRoute
   '/assignments': typeof AssignmentsRoute
+  '/categories': typeof CategoriesRoute
   '/feed': typeof FeedRoute
   '/forgot-password': typeof ForgotPasswordRoute
   '/login': typeof LoginRoute
-  '/matching': typeof MatchingRoute
   '/new-request': typeof NewRequestRoute
   '/new-resource': typeof NewResourceRoute
   '/provider': typeof ProviderRoute
@@ -158,10 +158,10 @@ export interface FileRoutesById {
   '/all-requests': typeof AllRequestsRoute
   '/all-resources': typeof AllResourcesRoute
   '/assignments': typeof AssignmentsRoute
+  '/categories': typeof CategoriesRoute
   '/feed': typeof FeedRoute
   '/forgot-password': typeof ForgotPasswordRoute
   '/login': typeof LoginRoute
-  '/matching': typeof MatchingRoute
   '/new-request': typeof NewRequestRoute
   '/new-resource': typeof NewResourceRoute
   '/provider': typeof ProviderRoute
@@ -179,10 +179,10 @@ export interface FileRouteTypes {
     | '/all-requests'
     | '/all-resources'
     | '/assignments'
+    | '/categories'
     | '/feed'
     | '/forgot-password'
     | '/login'
-    | '/matching'
     | '/new-request'
     | '/new-resource'
     | '/provider'
@@ -198,10 +198,10 @@ export interface FileRouteTypes {
     | '/all-requests'
     | '/all-resources'
     | '/assignments'
+    | '/categories'
     | '/feed'
     | '/forgot-password'
     | '/login'
-    | '/matching'
     | '/new-request'
     | '/new-resource'
     | '/provider'
@@ -217,10 +217,10 @@ export interface FileRouteTypes {
     | '/all-requests'
     | '/all-resources'
     | '/assignments'
+    | '/categories'
     | '/feed'
     | '/forgot-password'
     | '/login'
-    | '/matching'
     | '/new-request'
     | '/new-resource'
     | '/provider'
@@ -237,10 +237,10 @@ export interface RootRouteChildren {
   AllRequestsRoute: typeof AllRequestsRoute
   AllResourcesRoute: typeof AllResourcesRoute
   AssignmentsRoute: typeof AssignmentsRoute
+  CategoriesRoute: typeof CategoriesRoute
   FeedRoute: typeof FeedRoute
   ForgotPasswordRoute: typeof ForgotPasswordRoute
   LoginRoute: typeof LoginRoute
-  MatchingRoute: typeof MatchingRoute
   NewRequestRoute: typeof NewRequestRoute
   NewResourceRoute: typeof NewResourceRoute
   ProviderRoute: typeof ProviderRoute
@@ -288,6 +288,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AssignmentsRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/categories': {
+      id: '/categories'
+      path: '/categories'
+      fullPath: '/categories'
+      preLoaderRoute: typeof CategoriesRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/feed': {
       id: '/feed'
       path: '/feed'
@@ -307,13 +314,6 @@ declare module '@tanstack/react-router' {
       path: '/login'
       fullPath: '/login'
       preLoaderRoute: typeof LoginRouteImport
-      parentRoute: typeof rootRouteImport
-    }
-    '/matching': {
-      id: '/matching'
-      path: '/matching'
-      fullPath: '/matching'
-      preLoaderRoute: typeof MatchingRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/new-request': {
@@ -381,10 +381,10 @@ const rootRouteChildren: RootRouteChildren = {
   AllRequestsRoute: AllRequestsRoute,
   AllResourcesRoute: AllResourcesRoute,
   AssignmentsRoute: AssignmentsRoute,
+  CategoriesRoute: CategoriesRoute,
   FeedRoute: FeedRoute,
   ForgotPasswordRoute: ForgotPasswordRoute,
   LoginRoute: LoginRoute,
-  MatchingRoute: MatchingRoute,
   NewRequestRoute: NewRequestRoute,
   NewResourceRoute: NewResourceRoute,
   ProviderRoute: ProviderRoute,

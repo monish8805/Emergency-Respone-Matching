@@ -7,8 +7,7 @@ export type Action =
   | { kind: "requestStatus"; id: string; status: string }
   | { kind: "resourceStatus"; id: string; status: string }
   | { kind: "answer"; requestId: string; resourceId: string; answer: "accept" | "reject" }
-  | { kind: "match"; id: string }
-  | { kind: "assign"; requestId: string; resourceId: string };
+  | { kind: "match"; id: string };
 
 export interface OutboxItem {
   // Also the Idempotency-Key of a create, so sending it twice never creates two records.

@@ -101,6 +101,7 @@ async function finish(
     status: "ASSIGNED",
     resourceId: resource.id,
     distanceKm: distanceBetween(request.location, resource.location),
+    acceptedAt: undefined, // a new match has to be accepted again
   };
   if (await store.cas(requestKey(request.id), requestVersion, next)) {
     await createRemainder(store, next);

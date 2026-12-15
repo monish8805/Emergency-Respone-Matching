@@ -38,7 +38,7 @@ const people = {
   meera: ["RESOURCE_PROVIDER", "Meera (provider)"],
   kiran: ["RESOURCE_PROVIDER", "Kiran (provider)"],
 };
-const token = {};
+const token = { admin }; // the administrator runs the delivery after a provider accepts
 for (const [who, [role, name]] of Object.entries(people)) {
   const email = `${who}@demo.example`;
   // 409 means the account is already there.
@@ -82,7 +82,7 @@ for (const [i, { by, then, provider, ...body }] of requests.entries()) {
   if (then === "accept" && now.status === "ASSIGNED") await answer("accept");
   if (then === "complete" && now.status === "ASSIGNED") {
     await answer("accept");
-    await setStatus("COMPLETED", provider);
+    await setStatus("COMPLETED", "admin");
   }
   if (then === "decline" && now.status === "ASSIGNED") await answer("reject");
   if (then === "cancel" && now.status !== "CANCELLED") await setStatus("CANCELLED", by);

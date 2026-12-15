@@ -1,6 +1,7 @@
 import type { Stats } from "../api";
+import { useCategories } from "./categories";
 
-const readable = (name: string) => name.charAt(0).toUpperCase() + name.slice(1).toLowerCase().replace("_", " ");
+const readableStatus = (name: string) => name.charAt(0).toUpperCase() + name.slice(1).toLowerCase().replace("_", " ");
 
 interface TileSpec {
   label: string;
@@ -10,7 +11,7 @@ interface TileSpec {
   alert?: boolean;
 }
 
-function Board({ tiles, charts }: { tiles: TileSpec[]; charts: Array<{ title: string; counts: Record<string, number> }> }) {
+function Board({ tiles, charts }: { tiles: TileSpec[]; charts: Array<{ title: string; counts: Record<string, number>; byType?: boolean }> }) {
   return (
     <section>
       <h2>Statistics</h2>
@@ -40,7 +41,7 @@ export function Statistics({ stats: { requests, resources } }: { stats: Stats })
       ]}
       charts={[
         { title: "Requests by status", counts: requests.byStatus },
-        { title: "Requests by type", counts: requests.byType },
+        { title: "Requests by type", counts: requests.byType, byType: true },
         { title: "Resources by status", counts: resources.byStatus },
       ]}
     />
@@ -59,7 +60,7 @@ export function RequesterStatistics({ stats: { requests } }: { stats: Stats }) {
       ]}
       charts={[
         { title: "My requests by status", counts: requests.byStatus },
-        { title: "My requests by type", counts: requests.byType },
+        { title: "My requests by type", counts: requests.byType, byType: true },
       ]}
     />
   );
@@ -78,7 +79,7 @@ export function ProviderStatistics({ stats: { requests, resources } }: { stats: 
       ]}
       charts={[
         { title: "My jobs by status", counts: jobs },
-        { title: "My resources by type", counts: resources.byType },
+        { title: "My resources by type", counts: resources.byType, byType: true },
         { title: "My resources by status", counts: resources.byStatus },
       ]}
     />
@@ -96,8 +97,12 @@ const Tile = ({ label, value, of, alert = false }: { label: string; value: numbe
 );
 
 // One measure per chart, so one colour: the label beside each bar says which is which.
-function BarChart({ title, counts }: { title: string; counts: Record<string, number> }) {
-  const rows = Object.entries(counts);
+function BarChart({ title, counts, byType = false }: { title: string; counts: Record<string, number>; byType?: boolean }) {
+  const { label, all } = useCategories();
+  const readable = byType ? label : readableStatus;
+  const isRemoved = (slug: string) => all.find((c) => c.slug === slug)?.active === false;
+  // A removed category with nothing recorded is not worth a row; one with history keeps its bar.
+  const rows = Object.entries(counts).filter(([name, n]) => n > 0 || !byType || !isRemoved(name));
   const largest = Math.max(1, ...rows.map(([, n]) => n));
   const total = rows.reduce((sum, [, n]) => sum + n, 0);
   return (
