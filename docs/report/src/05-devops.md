@@ -76,6 +76,19 @@ Each backend service has a small Dockerfile based on `node:22-alpine` that insta
 | `emergency-storage-node` | Storage node |
 | `emergency-web` | Web application (multi-stage build) |
 
+The images are published, publicly, under the Docker Hub account `revanth668hehe`:
+
+| Image | Docker Hub page |
+|---|---|
+| `emergency-web` | <https://hub.docker.com/r/revanth668hehe/emergency-web> |
+| `emergency-auth-service` | <https://hub.docker.com/r/revanth668hehe/emergency-auth-service> |
+| `emergency-matching-service` | <https://hub.docker.com/r/revanth668hehe/emergency-matching-service> |
+| `emergency-request-service` | <https://hub.docker.com/r/revanth668hehe/emergency-request-service> |
+| `emergency-storage-node` | <https://hub.docker.com/r/revanth668hehe/emergency-storage-node> |
+| `emergency-coordinator` | <https://hub.docker.com/r/revanth668hehe/emergency-coordinator> |
+
+Each is tagged with the Jenkins build number and `latest`.
+
 ### Docker Compose
 
 `docker-compose.yml` starts the whole system on one machine with a single command, `docker compose up -d --build`. It defines the broker, three coordinators, nine storage nodes with a named volume each, the Auth, Request and Matching services, the web app and, under an optional profile, the ELK stack. Health checks make containers start in a sensible order, and the Request and Auth services only start once the coordinators are healthy. This file is also the quickest way to try the failure drills, since a container can simply be stopped.
@@ -334,7 +347,7 @@ curl -s localhost:3006/internal/list?prefix=request:   # (internal) list across 
 
 ```bash
 ansible-playbook ansible/deploy.yml \
-  -e dockerhub_user=<your-docker-hub-user> -e image_tag=latest \
+  -e dockerhub_user=revanth668hehe -e image_tag=latest \
   --vault-password-file ~/.vault_pass
 
 kubectl get pods -n emergency                    # every pod and its state

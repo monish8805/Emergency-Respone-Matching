@@ -4,7 +4,7 @@ Emergency Response Matching is a distributed, microservices-based platform that 
 
 When a flood, fire or accident happens, the real problem is rarely a lack of resources. It is that the right resource and the right person do not find each other quickly enough, that two helpers are sent to the same place while another place is forgotten, and that nobody has one reliable picture of who needs what. This project addresses that coordination problem. It is also a deliberate exercise in building the kind of system that must **stay up when parts of it fail**: an emergency tool that goes down during an emergency has failed at its only job.
 
-The repository is available at <https://github.com/monish8805/Emergency-Respone-Matching>.
+The repository is available at <https://github.com/monish8805/Emergency-Respone-Matching>, and the container images built from it are published on Docker Hub under <https://hub.docker.com/u/revanth668hehe>.
 
 ## Objectives
 
