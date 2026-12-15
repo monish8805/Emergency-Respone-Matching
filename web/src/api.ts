@@ -30,6 +30,7 @@ export interface EmergencyRequest {
   id: string;
   type: ResourceType;
   location: string;
+  place?: string;
   details: string;
   status: RequestStatus;
   resourceId: string | null;
@@ -50,6 +51,7 @@ export interface Resource {
   id: string;
   type: ResourceType;
   location: string;
+  place?: string;
   availability: boolean;
   status: ResourceStatus;
   assignedRequestId?: string | null;
@@ -149,6 +151,7 @@ export interface FeedItem {
   severity: Severity;
   status: RequestStatus;
   area: string;
+  areaName?: string;
   createdAt: string;
 }
 
@@ -159,6 +162,16 @@ export const listFeed = createServerFn({ method: "GET" })
     for (const [key, value] of Object.entries(data)) if (value) query.set(key, value);
     return call<Page<FeedItem>>(`/feed?${query}`);
   });
+
+export interface ResourceFeedItem {
+  ref: string;
+  type: string;
+  area: string;
+  areaName?: string;
+}
+
+// Free resources for the public map: type and approximate area only.
+export const listResourceFeed = createServerFn({ method: "GET" }).handler(() => call<{ items: ResourceFeedItem[]; total: number }>("/feed/resources"));
 
 export interface Stats {
   requests: { total: number; byStatus: Record<string, number>; byType: Record<string, number> };

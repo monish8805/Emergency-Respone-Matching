@@ -1,7 +1,7 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { listResources } from "../api";
 import { Layout } from "../components/Layout";
-import { EmptyRow, Pager, SavedNote, Status, TypeName, freeOf, shortId, usePages } from "../components/common";
+import { EmptyRow, Pager, SavedNote, Status, TypeName, freeOf, shortId, usePages, PlaceLabel } from "../components/common";
 import { userWithRole } from "../guard";
 import { useSaved } from "../offline/client";
 
@@ -46,7 +46,9 @@ function AllResources() {
                 <td>
                   {freeOf(r)} / {r.capacity ?? 1}
                 </td>
-                <td>{r.location}</td>
+                <td>
+                  <PlaceLabel location={r.location} place={r.place} />
+                </td>
                 <td>
                   <Status value={r.status} />
                 </td>

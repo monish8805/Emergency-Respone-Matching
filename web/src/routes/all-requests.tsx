@@ -1,7 +1,7 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { nextStatuses, listRequests } from "../api";
 import { Layout } from "../components/Layout";
-import { Amount, EmptyRow, Messages, Pager, SavedNote, Stage, shortId, useAction, usePages } from "../components/common";
+import { Amount, EmptyRow, Messages, Pager, SavedNote, Stage, shortId, useAction, usePages, PlaceLabel } from "../components/common";
 import { userWithRole } from "../guard";
 import { useSaved } from "../offline/client";
 
@@ -43,7 +43,9 @@ function AllRequests() {
                   <Amount of={r} />
                 </td>
                 <td>{r.severity ?? "MEDIUM"}</td>
-                <td>{r.location}</td>
+                <td>
+                  <PlaceLabel location={r.location} place={r.place} />
+                </td>
                 <td>{r.details || "—"}</td>
                 <td>
                   <select

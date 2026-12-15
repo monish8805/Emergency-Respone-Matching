@@ -2,7 +2,7 @@ import { createFileRoute } from "@tanstack/react-router";
 import { getStats, nextStatuses, listRequests } from "../api";
 import { RequesterStatistics } from "../components/Charts";
 import { Layout } from "../components/Layout";
-import { Amount, EmptyRow, Messages, Pager, SavedNote, Stage, Status, Contact, useAction, usePages } from "../components/common";
+import { Amount, EmptyRow, Messages, Pager, SavedNote, Stage, Status, Contact, useAction, usePages, PlaceLabel } from "../components/common";
 import { userWithRole } from "../guard";
 import { useSaved } from "../offline/client";
 
@@ -47,7 +47,9 @@ function RequesterDashboard() {
                   <Amount of={r} />
                 </td>
                 <td>{r.severity ?? "MEDIUM"}</td>
-                <td>{r.location}</td>
+                <td>
+                  <PlaceLabel location={r.location} place={r.place} />
+                </td>
                 <td>
                   {r.details || "—"}
                   {r.peopleAffected != null && <small className="hint">{r.peopleAffected} people affected</small>}

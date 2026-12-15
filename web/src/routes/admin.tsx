@@ -2,6 +2,7 @@ import { createFileRoute } from "@tanstack/react-router";
 import { getStats, getSystem, listRequests, listResources, type EmergencyRequest as Request, type Resource, type SystemStatus } from "../api";
 import { Statistics } from "../components/Charts";
 import { Layout } from "../components/Layout";
+import { useCategories } from "../components/categories";
 import { OverviewMap, parsePoint, type Marker } from "../components/Map";
 import { userWithRole } from "../guard";
 import { useSaved } from "../offline/client";
@@ -72,33 +73,45 @@ function Chip({ label, state, detail }: { label: string; state: "up" | "down" | 
   );
 }
 
-const COLOUR = { PENDING: "#b71c1c", ASSIGNED: "#ef6c00", IN_PROGRESS: "#1565c0", AVAILABLE: "#2e7d32" } as const;
+const RED = "#b71c1c"; // requests
+const GREEN = "#2e7d32"; // free resources
+const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1).toLowerCase().replace("_", " ");
 
-// Open requests and free resources on a map. Anything whose location is a zone name rather than
-// coordinates cannot be placed, so it is counted but not drawn.
+// Open requests (red) and free resources (green) on a map; click a dot for the details. Anything whose
+// location is a zone name rather than coordinates cannot be placed, so it is counted but not drawn.
 function LiveMap({ requests, resources }: { requests: Request[]; resources: Resource[] }) {
-  const items: { at: string; colour: string; title: string }[] = [
+  const { label } = useCategories();
+  const where = (r: { location: string; place?: string }) => (r.place ? r.place.split(",").slice(0, 3).join(",") : r.location);
+  const items: { at: string; marker: Omit<Marker, "lat" | "lng"> }[] = [
     ...requests
       .filter((r) => r.status === "PENDING" || r.status === "ASSIGNED" || r.status === "IN_PROGRESS")
-      .map((r) => ({ at: r.location, colour: COLOUR[r.status as "PENDING"], title: `Request: ${r.type} x ${r.quantity} (${r.severity}, ${r.status.toLowerCase().replace("_", " ")})` })),
+      .map((r) => ({
+        at: r.location,
+        marker: {
+          colour: RED,
+          lines: [`Request: ${label(r.type)} x ${r.quantity}`, `Severity: ${cap(r.severity ?? "MEDIUM")}`, `Status: ${cap(r.status)}`, `Location: ${where(r)}`, ...(r.details ? [`Details: ${r.details}`] : [])],
+        },
+      })),
     ...resources
       .filter((r) => r.status === "AVAILABLE")
-      .map((r) => ({ at: r.location, colour: COLOUR.AVAILABLE, title: `Resource: ${r.type}, capacity ${r.capacity}` })),
+      .map((r) => ({
+        at: r.location,
+        marker: { colour: GREEN, lines: [`Free resource: ${label(r.type)}`, `Capacity: ${r.capacity}`, `Location: ${where(r)}`] },
+      })),
   ];
   const markers: Marker[] = items.flatMap((i) => {
     const p = parsePoint(i.at);
-    return p ? [{ ...p, colour: i.colour, title: i.title }] : [];
+    return p ? [{ ...p, ...i.marker }] : [];
   });
   return (
     <section>
       <h2>Live map</h2>
       <p className="map-legend">
-        <span><i style={{ background: COLOUR.PENDING }} />Waiting for a resource</span>
-        <span><i style={{ background: COLOUR.ASSIGNED }} />Assigned</span>
-        <span><i style={{ background: COLOUR.IN_PROGRESS }} />In progress</span>
-        <span><i style={{ background: COLOUR.AVAILABLE }} />Free resource</span>
+        <span><i style={{ background: RED }} />Request (waiting, assigned or in progress)</span>
+        <span><i style={{ background: GREEN }} />Free resource</span>
       </p>
       <OverviewMap markers={markers} />
+      <p className="muted">Click a dot for its category, status and location.</p>
       {items.length > markers.length && (
         <p className="muted">{items.length - markers.length} more use a zone name instead of coordinates, so they are not on the map.</p>
       )}
