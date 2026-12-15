@@ -1,4 +1,6 @@
-// Fills a running Compose stack with demo accounts, resources and requests in every state.
+// Fills a running Compose stack with demo accounts, resources and requests in every state, all around
+// Hyderabad and Sangareddy. Every location is a real place found on OpenStreetMap: its name is shown on
+// the screens and its coordinates are what the matcher measures distance with.
 // Usage: node scripts/seed-demo.mjs      (safe to run again: nothing is created twice)
 // For local demos only: the demo accounts have a published password.
 import { readFileSync } from "node:fs";
@@ -46,46 +48,74 @@ for (const [who, [role, name]] of Object.entries(people)) {
   token[who] = await login(email, PASSWORD);
 }
 
-// Healthcare categories for the map demo (409 means they already exist).
+// The demo accounts own the data (the administrator runs deliveries, see below).
+// Real places from OpenStreetMap: name for people, coordinates for distance.
+const PLACES = {
+  osmania: { at: "17.37295, 78.47427", place: "Osmania General Hospital, NH44;NH65;NH163, Feelkhana, Afzalgunj, Ward 50 Begum Bazar, Greater Hyderabad Municipal Corporation Central Zone, Hyderabad, Nampally mandal, Hyderabad, Telangana, 500012, India" },
+  gandhi: { at: "17.42312, 78.50345", place: "Gandhi Hospital, Boyiguda Road, Musheerabad, Zamistanpur, Marredpally mandal, Greater Hyderabad Municipal Corporation North Zone, Hyderabad, Musheerabad mandal, Hyderabad, Telangana, 500003, India" },
+  sangaHosp: { at: "17.62613, 78.08150", place: "DISTRICT HOSPITAL SANGAREDDY, Sangareddy mandal, Sangareddy, Telangana, 502001, India" },
+  secbad: { at: "17.43386, 78.50205", place: "Secunderabad Junction, Regimental Bazar Main Road, Marredpally mandal, Secunderabad, Hyderabad, Telangana, 500003, India" },
+  hitec: { at: "17.44901, 78.38314", place: "HITEC City, Cyber Towers - Madhapur Main Road, Vittal Rao Nagar, Madhapur, Ward 104 Kondapur, Greater Hyderabad Municipal Corporation West Zone, Hyderabad, Serilingampalle mandal, Ranga Reddy, Telangana, 500081, India" },
+  charminar: { at: "17.36160, 78.47464", place: "Charminar, Charminar Circle, Laad Bazaar, Khilwat, Ward 49 Ghansi Bazar, Greater Hyderabad Municipal Corporation South Zone, Hyderabad, Bahadurpura mandal, Hyderabad, Telangana, 500002, India" },
+  stadium: { at: "17.39957, 78.47300", place: "Lal Bahadur Shastri Stadium, Control Room Road, Fateh Maidan, Ward 78 Gunfoundry, Greater Hyderabad Municipal Corporation Central Zone, Hyderabad, Nampally mandal, Hyderabad, Telangana, 500001, India" },
+  mgbs: { at: "17.37978, 78.48618", place: "Mahatma Gandhi Bus Station (Red Line), TGSRTC MGBS  Bus Station Inner Road, Imlibun, Koti, Ward 30 Dabeerpura, Greater Hyderabad Municipal Corporation South Zone, Hyderabad, Nampally mandal, Hyderabad, Telangana, 500002, India" },
+  sangaBus: { at: "17.62690, 78.08607", place: "Sangareddy Old Bus Stand, Old National Highway 161, Tadlapalle, Sangareddy mandal, Sangareddy, Telangana, 502001, India" },
+  gachibowli: { at: "17.44362, 78.35196", place: "Gachibowli, Ward 105 Gachibowli, Greater Hyderabad Municipal Corporation West Zone, Hyderabad, Serilingampalle mandal, Ranga Reddy, Telangana, 500032, India" },
+  dsnr: { at: "17.36844, 78.52286", place: "Dilsukhnagar, Vijaywada Highway, Madhurapuri, Gaddiannaram, Ward 25 Moosarambagh, Greater Hyderabad Municipal Corporation South Zone, Hyderabad, Saroornagar mandal, Ranga Reddy, Telangana, 500035, India" },
+  ameerpet: { at: "17.43750, 78.44825", place: "Ameerpet, Ward 98 Ameerpet, Greater Hyderabad Municipal Corporation Central Zone, Hyderabad, Ameerpet mandal, Hyderabad, Telangana, 500038, India" },
+  indira: { at: "17.49284, 78.50754", place: "Indiranagar, Alwal, Ward 134 Alwal, Greater Hyderabad Municipal Corporation North Zone, Hyderabad, Alwal mandal, Medchal–Malkajgiri, Telangana, 500015, India" },
+  uppal: { at: "17.40251, 78.56126", place: "Uppal, Ward 7 Chilka Nagar, Greater Hyderabad Municipal Corporation East Zone, Hyderabad, Uppal mandal, Medchal–Malkajgiri, Telangana, 500039, India" },
+  banjara: { at: "17.41775, 78.43990", place: "Banjara Hills, Ward 92 Venkateshwara Colony, Greater Hyderabad Municipal Corporation Central Zone, Hyderabad, Shaikpet mandal, Hyderabad, Telangana, 500034, India" },
+  kukat: { at: "17.49380, 78.40177", place: "KPHB Colony, Nizampet - JNTU Road Mumbai Highway, Satavahana Nagar, Ward 123 Hydernagar, Greater Hyderabad Municipal Corporation West Zone, Hyderabad, Kukatpally mandal, Medchal–Malkajgiri, Telangana, 500072, India" },
+  patan: { at: "17.52861, 78.26743", place: "Patancheru, Ward 113 Patancheruvu, Greater Hyderabad Municipal Corporation West Zone, Hyderabad, Patancheruvu mandal, Sangareddy, Telangana, 502319, India" },
+  medchal: { at: "17.63399, 78.48431", place: "Medchal, Medchal mandal, Medchal–Malkajgiri, Telangana, 501401, India" },
+};
+const at = (key) => ({ location: PLACES[key].at, place: PLACES[key].place });
+
+// Healthcare categories (409 means they already exist).
 for (const label of ["Ambulance", "Hospital"]) await call(`${API}/categories`, { method: "POST", token: admin, body: { label } }, [409]);
 
+// [provider, category, place, capacity]
 const resources = [
-  ["meera", "water", "Zone A", 50],
-  ["meera", "food", "Zone B", 100],
-  ["meera", "medicine", "12.9716, 77.5946", 20],
-  ["kiran", "shelter", "Zone C", 30],
-  ["kiran", "transportation", "Zone D", 4],
-  // Real Bengaluru coordinates, so the maps have something to show.
-  ["meera", "ambulance", "12.9352, 77.6245", 1], // Koramangala
-  ["kiran", "ambulance", "12.9988, 77.5921", 1], // Malleshwaram
-  ["meera", "hospital", "12.9784, 77.6408", 40], // Indiranagar
-  ["kiran", "hospital", "12.9250, 77.5938", 25], // Jayanagar
-  ["meera", "water", "12.9121, 77.6446", 80], // HSR Layout
-  ["kiran", "food", "13.0358, 77.5970", 120], // Hebbal
+  ["meera", "hospital", "osmania", 60], // beds
+  ["meera", "ambulance", "secbad", 2],
+  ["meera", "water", "hitec", 500], // litres
+  ["meera", "medicine", "banjara", 40], // kits
+  ["meera", "shelter", "stadium", 150], // places
+  ["kiran", "hospital", "gandhi", 40],
+  ["kiran", "hospital", "sangaHosp", 25],
+  ["kiran", "ambulance", "dsnr", 2],
+  ["kiran", "ambulance", "sangaBus", 1],
+  ["kiran", "food", "kukat", 300], // meals
+  ["kiran", "transportation", "mgbs", 6], // vehicles
+  ["kiran", "water", "patan", 400],
 ];
-for (const [i, [who, type, location, capacity]] of resources.entries()) {
-  await call(`${API}/resources`, { method: "POST", token: token[who], key: `demo-resource-${i}`, body: { type, location, capacity } });
+const ownerOf = {}; // resource id -> who registered it, so the right provider answers an assignment
+for (const [i, [who, type, place, capacity]] of resources.entries()) {
+  const r = await call(`${API}/resources`, { method: "POST", token: token[who], key: `real-resource-${i}`, body: { type, ...at(place), capacity } });
+  ownerOf[r.id] = who;
 }
 
-// Each step is something a person does on a dashboard.
+// Each step is something a person does on a dashboard:
+//   wait = left for the matcher, assigned = matched and not yet answered, accept = the provider accepted,
+//   progress = accepted and the administrator started the delivery, complete = delivered,
+//   decline = the provider said no, cancel = the requester cancelled.
 const requests = [
-  { by: "asha", type: "water", location: "Zone A", severity: "CRITICAL", quantity: 40, peopleAffected: 120, details: "Flooded street, no drinking water", then: "assigned" },
-  { by: "asha", type: "food", location: "Zone B", severity: "HIGH", quantity: 60, peopleAffected: 60, details: "Meals for a relief camp", then: "accept", provider: "meera" },
-  { by: "ravi", type: "medicine", location: "12.9750, 77.5990", severity: "HIGH", quantity: 5, peopleAffected: 8, details: "Insulin and first-aid kits", then: "complete", provider: "meera" },
-  { by: "ravi", type: "shelter", location: "Zone C", severity: "MEDIUM", quantity: 12, peopleAffected: 12, details: "Three families need a place tonight", then: "decline", provider: "kiran" },
-  { by: "asha", type: "transportation", location: "Zone D", severity: "LOW", quantity: 1, peopleAffected: 4, details: "Lift to the hospital, no longer urgent", then: "cancel" },
-  { by: "ravi", type: "water", location: "Zone E", severity: "MEDIUM", quantity: 10, peopleAffected: 25, details: "Nobody has registered water here yet", then: "wait" },
-  { by: "asha", type: "ambulance", location: "12.9345, 77.6190", severity: "CRITICAL", quantity: 1, peopleAffected: 1, details: "Chest pain, needs an ambulance now", then: "accept", provider: "meera" },
-  { by: "ravi", type: "hospital", location: "12.9815, 77.6380", severity: "HIGH", quantity: 3, peopleAffected: 3, details: "Three beds needed after a road accident", then: "assigned" },
-  { by: "asha", type: "water", location: "12.9150, 77.6400", severity: "MEDIUM", quantity: 30, peopleAffected: 40, details: "Tanker needed for an apartment block", then: "assigned" },
-  { by: "ravi", type: "food", location: "13.0400, 77.5950", severity: "HIGH", quantity: 50, peopleAffected: 50, details: "Meals for a shelter", then: "assigned" },
-  // No shelter or transport is registered with coordinates, so these two stay on the public feed and map.
-  { by: "asha", type: "shelter", location: "12.9698, 77.7500", severity: "HIGH", quantity: 8, peopleAffected: 8, details: "Families displaced by a fire in Whitefield", then: "wait" },
-  { by: "ravi", type: "transportation", location: "13.0100, 77.5500", severity: "MEDIUM", quantity: 2, peopleAffected: 6, details: "Patients need a lift to the hospital", then: "wait" },
+  { by: "asha", type: "ambulance", place: "secbad", severity: "CRITICAL", quantity: 1, peopleAffected: 1, details: "Passenger collapsed on platform 3, chest pain", then: "complete" },
+  { by: "ravi", type: "hospital", place: "uppal", severity: "HIGH", quantity: 4, peopleAffected: 4, details: "Four people injured in a bus collision on the ring road", then: "progress" },
+  { by: "asha", type: "water", place: "gachibowli", severity: "MEDIUM", quantity: 150, peopleAffected: 300, details: "Pipeline burst, apartment blocks without drinking water", then: "progress" },
+  { by: "ravi", type: "food", place: "dsnr", severity: "HIGH", quantity: 120, peopleAffected: 120, details: "Meals for families whose homes are flooded", then: "assigned" },
+  { by: "asha", type: "shelter", place: "charminar", severity: "CRITICAL", quantity: 40, peopleAffected: 40, details: "Old buildings damaged by heavy rain, families need a place tonight", then: "complete" },
+  { by: "ravi", type: "medicine", place: "ameerpet", severity: "MEDIUM", quantity: 10, peopleAffected: 10, details: "Insulin and blood-pressure tablets for elderly residents", then: "accept" },
+  { by: "asha", type: "transportation", place: "sangaBus", severity: "MEDIUM", quantity: 2, peopleAffected: 80, details: "Buses needed to move villagers to a relief camp", then: "assigned" },
+  { by: "ravi", type: "ambulance", place: "sangaHosp", severity: "HIGH", quantity: 1, peopleAffected: 2, details: "Road accident on the highway near Sangareddy", then: "assigned" },
+  { by: "asha", type: "hospital", place: "patan", severity: "LOW", quantity: 2, peopleAffected: 2, details: "Two workers with minor injuries from a factory fire, no longer urgent", then: "cancel" },
+  { by: "ravi", type: "shelter", place: "medchal", severity: "HIGH", quantity: 25, peopleAffected: 25, details: "Families displaced by a fire in Medchal", then: "decline" },
+  { by: "asha", type: "food", place: "indira", severity: "LOW", quantity: 30, peopleAffected: 30, details: "Food packets for a community kitchen", then: "wait" },
 ];
 
-for (const [i, { by, then, provider, ...body }] of requests.entries()) {
-  const created = await call(`${API}/requests`, { method: "POST", token: token[by], key: `demo-request-${i}`, body });
+for (const [i, { by, then, place, ...body }] of requests.entries()) {
+  const created = await call(`${API}/requests`, { method: "POST", token: token[by], key: `real-request-${i}`, body: { ...body, ...at(place) } });
   const read = () => call(`${API}/requests/${created.id}`, { token: token[by] });
   let now = await read();
   // Matching happens in the background.
@@ -93,17 +123,18 @@ for (const [i, { by, then, provider, ...body }] of requests.entries()) {
     await new Promise((r) => setTimeout(r, 500));
     now = await read();
   }
+  const provider = ownerOf[now.resourceId];
   const answer = (what) =>
     call(`${API}/assignments/${created.id}/${what}`, { method: "POST", token: token[provider], body: { resourceId: now.resourceId } });
   const setStatus = (status, who) => call(`${API}/requests/${created.id}/status`, { method: "PUT", token: token[who], body: { status } });
-  if (then === "accept" && now.status === "ASSIGNED") await answer("accept");
-  if (then === "complete" && now.status === "ASSIGNED") {
-    await answer("accept");
-    await setStatus("COMPLETED", "admin");
+  if (now.status === "ASSIGNED" && provider) {
+    if (then === "accept") await answer("accept");
+    if (then === "progress") (await answer("accept"), await setStatus("IN_PROGRESS", "admin"));
+    if (then === "complete") (await answer("accept"), await setStatus("IN_PROGRESS", "admin"), await setStatus("COMPLETED", "admin"));
+    if (then === "decline") await answer("reject");
   }
-  if (then === "decline" && now.status === "ASSIGNED") await answer("reject");
   if (then === "cancel" && now.status !== "CANCELLED") await setStatus("CANCELLED", by);
   now = await read();
-  console.log(`${by.padEnd(5)} ${body.type.padEnd(15)} ${body.severity.padEnd(9)} ${now.status}`);
+  console.log(`${by.padEnd(5)} ${body.type.padEnd(15)} ${body.severity.padEnd(9)} ${now.status.padEnd(12)} ${PLACES[place].place.split(", ").slice(0, 2).join(", ")}`);
 }
 console.log(`\nDemo accounts: ${Object.keys(people).map((w) => `${w}@demo.example`).join(", ")}  (password: ${PASSWORD})`);
