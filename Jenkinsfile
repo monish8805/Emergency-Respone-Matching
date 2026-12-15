@@ -18,7 +18,7 @@ pipeline {
         DOCKERHUB = credentials('dockerhub-creds')
         RABBIT = "rabbitmq-ci-${BUILD_NUMBER}"
         // Who gets the result of every build (comma separated).
-        NOTIFY_EMAILS = 'revanth2005puppala@gmail.com, monureddig@gmail.com, ghost050906@gmail.com'
+        NOTIFY_EMAILS = 'revanth2005puppala@gmail.com, monureddig@gmail.com, jitinvenkatasaik2006@gmail.com'
     }
 
     stages {
