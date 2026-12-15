@@ -1,6 +1,7 @@
 pipeline {
     agent any
 
+
     triggers {
         // Ask GitHub for new commits every minute.
         // With a webhook (ngrok), replace this line with: githubPush()
