@@ -36,11 +36,12 @@ function ResourceForm({ busy, onSubmit }: { busy: boolean; onSubmit: (body: Reco
   const type = useChosenType(picked);
   const [capacity, setCapacity] = useState("1");
   const [location, setLocation] = useState("");
+  const [place, setPlace] = useState("");
   const [availability, setAvailability] = useState(true);
 
   const submit = async (e: FormEvent) => {
     e.preventDefault();
-    await onSubmit({ type, capacity: Number(capacity), location, availability });
+    await onSubmit({ type, capacity: Number(capacity), location, ...(place ? { place } : {}), availability });
   };
 
   return (
@@ -54,12 +55,7 @@ function ResourceForm({ busy, onSubmit }: { busy: boolean; onSubmit: (body: Reco
         Capacity
         <input type="number" min={1} max={100000} value={capacity} onChange={(e) => setCapacity(e.target.value)} required />
       </label>
-      <label>
-        Location
-        <input value={location} onChange={(e) => setLocation(e.target.value)} placeholder="Zone A  or  12.97, 77.59" required />
-        <small className="hint">A zone name, or latitude, longitude. A zone name only matches the same zone. Or pick it on the map.</small>
-      </label>
-      <LocationPicker value={location} onPick={setLocation} />
+      <LocationPicker value={location} place={place} onChange={(where, name) => (setLocation(where), setPlace(name ?? ""))} />
       <label className="check">
         <input type="checkbox" checked={availability} onChange={(e) => setAvailability(e.target.checked)} />
         Available now

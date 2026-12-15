@@ -331,6 +331,7 @@ services:
       RABBITMQ_URL: "amqp://rabbitmq:5672"
       # Coordinates match within this distance; zone names match exactly.
       MATCH_RADIUS_KM: "${MATCH_RADIUS_KM:-}"
+      DECLINE_RETRY_HOURS: "${DECLINE_RETRY_HOURS:-24}"
     ports:
       # Localhost only, for debugging (health check).
       - "127.0.0.1:3007:3007"

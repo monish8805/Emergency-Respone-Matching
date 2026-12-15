@@ -44,6 +44,8 @@ describe("public feed", () => {
     await request(app).get("/feed").expect(401);
     expect((await request(app).get("/feed?type=food").set("authorization", admin).expect(200)).body.total).toBe(0);
     expect((await request(app).get("/feed?severity=HIGH&status=ASSIGNED").set("authorization", admin).expect(200)).body.total).toBe(1);
+    // status=ALL lists every request, whatever its status.
+    expect((await request(app).get("/feed?status=ALL").set("authorization", admin).expect(200)).body.total).toBe(1);
     await request(app).get("/feed?status=nope").set("authorization", admin).expect(400);
   });
 });

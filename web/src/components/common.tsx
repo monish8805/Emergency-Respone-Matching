@@ -32,6 +32,18 @@ export function Messages({ error, notice }: { error?: Error | null; notice?: str
 export const SavedNote = ({ at }: { at: number | null }) =>
   at ? <p className="muted">Offline copy from {new Date(at).toLocaleString()}.</p> : null;
 
+// A location for people to read: the place name when there is one (hover for the full address), otherwise
+// the stored text. The coordinates behind it are only used by the backend to measure distance.
+export function PlaceLabel({ location, place }: { location: string; place?: string }) {
+  if (!place) return <>{location}</>;
+  const short = place.split(",").slice(0, 2).join(",").trim();
+  return (
+    <span title={place} style={{ cursor: "help", textDecoration: "underline dotted" }}>
+      {short}
+    </span>
+  );
+}
+
 export const Status = ({ value }: { value: string }) => <span className={`badge ${value}`}>{value.replace("_", " ")}</span>;
 
 export function EmptyRow({ columns, loading, error, text }: { columns: number; loading: boolean; error: Error | null; text: string }) {

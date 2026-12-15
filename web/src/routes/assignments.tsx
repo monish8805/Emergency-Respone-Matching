@@ -1,7 +1,7 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { listAssignments } from "../api";
 import { Layout } from "../components/Layout";
-import { Amount, EmptyRow, Messages, SavedNote, Stage, Status, Contact, shortId, useAction } from "../components/common";
+import { Amount, EmptyRow, Messages, SavedNote, Stage, Status, Contact, shortId, useAction, PlaceLabel } from "../components/common";
 import { userWithRole } from "../guard";
 import { useSaved } from "../offline/client";
 
@@ -46,7 +46,7 @@ function Assignments() {
                 </td>
                 <td>{r.severity ?? "MEDIUM"}</td>
                 <td>
-                  {r.location}
+                  <PlaceLabel location={r.location} place={r.place} />
                   {r.distanceKm != null && <small className="muted"> · {r.distanceKm} km</small>}
                 </td>
                 <td>{r.details || "—"}</td>

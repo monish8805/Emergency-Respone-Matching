@@ -39,6 +39,7 @@ function RequestForm({ busy, onSubmit }: { busy: boolean; onSubmit: (body: Recor
   const [quantity, setQuantity] = useState("1");
   const [people, setPeople] = useState("");
   const [location, setLocation] = useState("");
+  const [place, setPlace] = useState("");
   const [details, setDetails] = useState("");
 
   const submit = async (e: FormEvent) => {
@@ -49,6 +50,7 @@ function RequestForm({ busy, onSubmit }: { busy: boolean; onSubmit: (body: Recor
       quantity: Number(quantity),
       ...(people === "" ? {} : { peopleAffected: Number(people) }),
       location,
+      ...(place ? { place } : {}),
       details,
     };
     await onSubmit(body);
@@ -79,12 +81,7 @@ function RequestForm({ busy, onSubmit }: { busy: boolean; onSubmit: (body: Recor
         People affected
         <input type="number" min={0} max={10000000} value={people} onChange={(e) => setPeople(e.target.value)} placeholder="optional" />
       </label>
-      <label>
-        Location
-        <input value={location} onChange={(e) => setLocation(e.target.value)} placeholder="Zone A  or  12.97, 77.59" required />
-        <small className="hint">A zone name, or latitude, longitude. It is shown (approximately) on the public feed. Or pick it on the map.</small>
-      </label>
-      <LocationPicker value={location} onPick={setLocation} />
+      <LocationPicker value={location} place={place} onChange={(where, name) => (setLocation(where), setPlace(name ?? ""))} hint="Shown only approximately on the public feed." />
       <label>
         Details
         <textarea value={details} onChange={(e) => setDetails(e.target.value)} placeholder="Need drinking water for 20 people" rows={3} />

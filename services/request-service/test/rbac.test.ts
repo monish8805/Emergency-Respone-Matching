@@ -266,6 +266,7 @@ describe("accepting and declining assignments", () => {
 
     const declined = await as(ctx, pat).post(`/assignments/${req.id}/reject`).expect(200);
     expect(declined.body).toMatchObject({ status: "PENDING", resourceId: null, declinedResourceIds: [resource.id] });
+    expect(Date.parse(declined.body.declinedAt[resource.id])).toBeGreaterThan(Date.now() - 60_000);
     expect((await ctx.store.get<Resource>(resourceKey(resource.id)))!.status).toBe("AVAILABLE");
     expect(ctx.queued).toEqual([req.id]); // looked for another resource straight away
 
