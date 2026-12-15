@@ -2,6 +2,7 @@ import { useState, type FormEvent } from "react";
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import { SEVERITIES, type Severity } from "../api";
 import { Layout } from "../components/Layout";
+import { LocationPicker } from "../components/Map";
 import { Messages, TypeSelect, useAction, useChosenType } from "../components/common";
 import { userWithRole } from "../guard";
 
@@ -81,8 +82,9 @@ function RequestForm({ busy, onSubmit }: { busy: boolean; onSubmit: (body: Recor
       <label>
         Location
         <input value={location} onChange={(e) => setLocation(e.target.value)} placeholder="Zone A  or  12.97, 77.59" required />
-        <small className="hint">A zone name, or latitude, longitude. It is shown (approximately) on the public feed.</small>
+        <small className="hint">A zone name, or latitude, longitude. It is shown (approximately) on the public feed. Or pick it on the map.</small>
       </label>
+      <LocationPicker value={location} onPick={setLocation} />
       <label>
         Details
         <textarea value={details} onChange={(e) => setDetails(e.target.value)} placeholder="Need drinking water for 20 people" rows={3} />

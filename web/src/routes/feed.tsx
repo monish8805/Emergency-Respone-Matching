@@ -3,6 +3,7 @@ import { createFileRoute } from "@tanstack/react-router";
 import { REQUEST_STATUSES, SEVERITIES, listFeed } from "../api";
 import { useCategories } from "../components/categories";
 import { Layout } from "../components/Layout";
+import { OverviewMap, areaPoint, type Marker } from "../components/Map";
 import { EmptyRow, Pager, SavedNote, Status, TypeName, usePages } from "../components/common";
 import { signedInUser } from "../guard";
 import { useSaved } from "../offline/client";
@@ -29,6 +30,11 @@ function FeedBody({ userId }: { userId: string }) {
     listFeed({ data: { ...filter, cursor: pages.cursor } }),
   );
   const items = feed.data?.items ?? [];
+  // Only the approximate area is public, so that is all the map can show (zone names have no position).
+  const markers: Marker[] = items.flatMap((r) => {
+    const p = areaPoint(r.area);
+    return p ? [{ ...p, colour: r.status === "PENDING" ? "#b71c1c" : "#ef6c00", title: `${r.type}, ${r.severity.toLowerCase()} (${r.status.toLowerCase().replace("_", " ")})` }] : [];
+  });
   // Deleted categories stay in the filter: their requests are still part of the history.
   const typeOptions = useCategories().all.map((c) => ({ value: c.slug, label: c.active ? c.label : `${c.label} (deleted)` }));
 
@@ -70,6 +76,12 @@ function FeedBody({ userId }: { userId: string }) {
           {choose("status", "Status", REQUEST_STATUSES, "Waiting (pending)")}
         </div>
         <SavedNote at={feed.savedAt} />
+        {markers.length > 0 && (
+          <>
+            <OverviewMap markers={markers} />
+            <p className="muted">Each dot is an approximate area (about 10 km), never an exact address.</p>
+          </>
+        )}
         <table>
           <thead>
             <tr>

@@ -199,6 +199,7 @@ export const removeCategory = createServerFn({ method: "POST" })
 export interface Account {
   id: string;
   email: string;
+  phone?: string;
   name: string;
   role: "ADMIN" | "REQUESTER" | "RESOURCE_PROVIDER";
   status: "UNVERIFIED" | "ACTIVE" | "SUSPENDED";
