@@ -16,19 +16,32 @@
   register: applied
   changed_when: "'created' in applied.stdout or 'configured' in applied.stdout"
 
-- name: Wait until everything is ready
-  ansible.builtin.command: "{{ kubectl }} -n emergency rollout status {{ item }} --timeout=600s"
-  loop:
-    - statefulset/rabbitmq
-    - statefulset/coordinator
-    - statefulset/storage-s0
-    - statefulset/storage-s1
-    - statefulset/storage-s2
-    - deployment/auth-service
-    - deployment/request-service
-    - deployment/matching-service
-    - deployment/web
-  changed_when: false
+# Live patching: the Deployments roll out one pod at a time (maxUnavailable 0), so the old version keeps
+# serving until the new one is Ready. If a new version never becomes Ready, undo the rollout so the last
+# working version stays live, then fail the play so Jenkins shows the build as failed.
+- name: Wait until everything is ready (roll back if a new version does not come up)
+  block:
+    - name: Wait until everything is ready
+      ansible.builtin.command: "{{ kubectl }} -n emergency rollout status {{ item }} --timeout=600s"
+      loop:
+        - statefulset/rabbitmq
+        - statefulset/coordinator
+        - statefulset/storage-s0
+        - statefulset/storage-s1
+        - statefulset/storage-s2
+        - deployment/auth-service
+        - deployment/request-service
+        - deployment/matching-service
+        - deployment/web
+      changed_when: false
+  rescue:
+    - name: Roll back the stateless services to their previous version
+      ansible.builtin.command: "{{ kubectl }} -n emergency rollout undo deployment/{{ item }}"
+      loop: [auth-service, request-service, matching-service, web]
+      failed_when: false
+    - name: Fail the deployment
+      ansible.builtin.fail:
+        msg: "A new version did not become ready. The stateless services were rolled back to the previous version."
 
 - name: Check that the web page answers
   ansible.builtin.uri:

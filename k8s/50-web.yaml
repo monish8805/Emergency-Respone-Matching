@@ -4,13 +4,20 @@ metadata:
   name: web
   namespace: emergency
 spec:
-  replicas: 1
+  replicas: 2              # two pods, so one is always serving while the other is replaced
+  # Live patching: a new pod must be Ready before an old one is removed, so capacity never drops.
+  strategy:
+    type: RollingUpdate
+    rollingUpdate: {maxSurge: 1, maxUnavailable: 0}
+  minReadySeconds: 5       # a new pod must stay Ready for 5 s before it counts
+  revisionHistoryLimit: 5  # old ReplicaSets kept for `kubectl rollout undo`
   selector:
     matchLabels: {app: web}
   template:
     metadata:
       labels: {app: web}
     spec:
+      terminationGracePeriodSeconds: 30
       securityContext:
         runAsNonRoot: true
         runAsUser: 1000
@@ -38,6 +45,9 @@ spec:
             initialDelaySeconds: 15
             periodSeconds: 10
             failureThreshold: 3
+          lifecycle:
+            preStop:
+              exec: {command: ["sleep", "5"]}   # let in-flight and just-routed requests finish before SIGTERM
           securityContext:
             allowPrivilegeEscalation: false
             capabilities: {drop: [ALL]}
