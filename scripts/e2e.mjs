@@ -181,6 +181,9 @@ async function tokenFor(role) {
 function actorFor(method, path) {
   if (method === "POST" && path === "/requests") return "REQUESTER";
   if (method === "POST" && path === "/resources") return "RESOURCE_PROVIDER";
+  // Only the provider who owns a resource may change it, and only a provider answers an assignment.
+  if (method === "PUT" && path.startsWith("/resources/")) return "RESOURCE_PROVIDER";
+  if (method === "POST" && path.startsWith("/assignments/")) return "RESOURCE_PROVIDER";
   return "ADMIN";
 }
 
@@ -396,7 +399,11 @@ test("3c. status rules: no manual assigning, finished stays finished, a lost res
 
   // A finished request stays finished.
   const winner = both.find((r) => r.status === "ASSIGNED");
-  assert((await put(`/requests/${winner.id}/status`, "COMPLETED")).status === 200, "ASSIGNED -> COMPLETED is allowed");
+  // The administrator runs the delivery, but only after the provider has accepted.
+  assert((await put(`/requests/${winner.id}/status`, "COMPLETED")).status === 409, "COMPLETED before the provider accepted is refused");
+  const accepted = await api(`/assignments/${winner.id}/accept`, { method: "POST", body: { resourceId: winner.resourceId } });
+  assert(accepted.status === 200 && accepted.body.status === "ASSIGNED", "accepting keeps the request ASSIGNED");
+  assert((await put(`/requests/${winner.id}/status`, "COMPLETED")).status === 200, "ASSIGNED -> COMPLETED by the administrator is allowed");
   assert((await put(`/requests/${winner.id}/status`, "PENDING")).status === 409, "COMPLETED -> PENDING is refused");
 });
 

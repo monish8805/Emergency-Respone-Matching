@@ -42,13 +42,19 @@ A location is either a **zone name** (`Zone A`) or **coordinates** (`12.97, 77.5
 
 Requests are stored as `request:<uuid>`. Resources are stored as `resource:<type>:<uuid>`, and a resource id is `<type>-<uuid>` (for example `water-9f3a…`), so the type is part of the key and an id alone is enough to find it. Listing takes a key prefix and each storage node applies it itself, so the matcher asks for `resource:water:` and receives only water resources instead of every record on every shard. (The resource list in the UI asks for all types.) Data written with the older `resource:<uuid>` keys is not found by the new code: reset the volumes (`docker compose down -v`, or delete the namespace on Kubernetes) and after upgrading.
 
+### Categories
+
+What a request or resource is *for* (water, food, …) is data, not code. The five above are created on first start; the administrator adds more on the **Categories** page (the **+ Add category** button opens a side panel). `GET /categories` (any signed-in user), `POST /categories {label, description?}` and `DELETE /categories/:slug` (admin).
+
+**Removing is a soft delete.** The category stays stored with `active: false`: nobody can choose it for a *new* request or resource (`400`, and it disappears from both forms), but every existing request and resource keeps it, so lists, the public feed filter, statistics and matching of work already open are unchanged. Adding the same name again restores it. A category's id (`slug`, e.g. `blood_bank`) is made from its name, never changes, and has no hyphen because a resource id is `<type>-<uuid>`.
+
 ### Deleting data
 
 `DELETE /internal/data/:key` on the coordinator (internal, not exposed by the Request Service) removes a key with the same quorum rules as a write: `200` when a majority accepted it, `404` if the key does not exist or is already deleted, `503` if the shard has lost its quorum. A delete writes a **tombstone** one version above the current value instead of erasing the key. Otherwise a node that was down during the delete would bring the old value back when it recovers and is reconciled. Reads treat a tombstone as missing, listings skip it, and the key can be created again afterwards. Tombstones are never purged, which is fine for a demo but would need a cleanup job in production.
 
 ### Status rules
 
-A request moves forward only: `PENDING → ASSIGNED` is done by the matcher (never by hand), then `IN_PROGRESS`, `COMPLETED`, and any non-finished request can be `CANCELLED`. `COMPLETED` and `CANCELLED` are final. The API answers `409` with the allowed next statuses for anything else, and the UI only offers valid choices.
+A request moves forward only: `PENDING → ASSIGNED` is done by the matcher (never by hand), then the provider **accepts** it (it stays `ASSIGNED`, with an acceptance time) and **only the administrator** moves it on to `IN_PROGRESS` and `COMPLETED`; any non-finished request can be `CANCELLED`. The administrator cannot start or finish a delivery the provider has not accepted (`409`), and a provider can accept or decline but never change a stage. `COMPLETED` and `CANCELLED` are final. The API answers `409` with the allowed next statuses for anything else, and the UI only offers valid choices.
 
 If a resource that is serving a request is set to `AVAILABLE` or `UNAVAILABLE`, that request goes back to `PENDING` and is queued to be matched again, so a resource can never be assigned to two requests at once.
 
@@ -73,9 +79,9 @@ Three roles, enforced by the backend on every call (the UI hiding a button is on
 
 | Role | May |
 |---|---|
-| **ADMIN** | List every request and resource, read system health, list users, activate or suspend accounts, cancel or change any request. Cannot create requests or resources (those belong to requesters and providers). |
+| **ADMIN** | List every request and resource, read system health, list users, activate or suspend accounts, cancel any request and **run the delivery** (start it and mark it completed) once the provider has accepted. Add, delete and restore **categories** (page `/categories`). Cannot create requests or resources (those belong to requesters and providers), cannot assign a resource by hand, and cannot change a provider's resource. |
 | **REQUESTER** | Create requests, list and read **their own** (`/requests/mine`), cancel their own. |
-| **RESOURCE_PROVIDER** | Register resources, list and change **their own**, read a request only while their resource is assigned to it, accept or decline that assignment, mark it completed. |
+| **RESOURCE_PROVIDER** | Register resources, list and change **their own**, read a request only while their resource is assigned to it, accept or decline that assignment (the administrator runs the delivery from there). |
 
 Ownership is checked as well as the role: a requester cannot read or cancel another requester's request, a provider cannot change another provider's resource, and a record that predates accounts (no owner) is admin-only. All rules live in one file, `shared/src/auth/policy.ts`; routes only call it.
 
@@ -124,7 +130,7 @@ API (all but `/health` need `Authorization: Bearer <token>`): `POST /requests` (
 
 A request now also carries `severity` (`CRITICAL`/`HIGH`/`MEDIUM`/`LOW`, default `MEDIUM`), `quantity` (default 1) and optional `peopleAffected`; a resource has a `capacity`. Matching uses them: see **Web app** below. When a provider **declines** an assignment, the request goes back to `PENDING`, that resource is never offered for it again, and another is looked for.
 
-`GET /matching` and `POST /matching/:requestId {resourceId}` (admin: assign a free resource of the same type by hand, from any area; page `/matching`), `GET /feed` (any signed-in user: type, severity, status, approximate area and time only; filters `type`, `severity`, `status`), `GET /assignments/mine` (provider) and `GET /stats` (everything for an admin, otherwise the caller's own) serve the dashboards.
+**Only the matcher assigns resources:** there is no way for an administrator (or anyone else) to pick a resource for a request by hand. `GET /feed` (any signed-in user: requests still waiting for a resource, `PENDING`, by default, or any other `status` on request; type, severity, status, approximate area and time only; filters `type`, `severity`, `status`), `GET /assignments/mine` (provider) and `GET /stats` (everything for an admin, otherwise the caller's own) serve the dashboards.
 
 ## Web app
 
@@ -134,7 +140,7 @@ A request now also carries `severity` (`CRITICAL`/`HIGH`/`MEDIUM`/`LOW`, default
 - **Capacity.** A resource is shared until its units run out. If none can cover a request, it takes what the fullest one has free and the rest waits as a separate request (cancel each part separately). Completed, cancelled and declined requests give their units back.
 - **Contacts.** While a request is `ASSIGNED` or `IN_PROGRESS`, the requester and the provider see each other's name, phone and email.
 
-- **Dashboards.** `/requester` (follow and cancel requests; new ones are made on `/new-request`), `/provider` (manage resources; assignments are accepted, declined and completed on `/assignments`, new resources registered on `/new-resource`), `/admin` (health and statistics), `/all-requests`, `/all-resources`, `/users` (suspend or reactivate), `/matching` and `/feed` for everyone. `/` sends each role to its own page.
+- **Dashboards.** `/requester` (follow and cancel requests; new ones are made on `/new-request`), `/provider` (manage resources; assignments are accepted, declined and completed on `/assignments`, new resources registered on `/new-resource`), `/admin` (health and statistics), `/all-requests`, `/all-resources`, `/users` (suspend or reactivate), `/categories` (add, remove and restore categories) and `/feed` for everyone. `/` sends each role to its own page.
 - **Offline.** A change is first saved in IndexedDB, then sent to the web server's `POST /api/sync`. Without a connection it waits there and is sent when the app is open and the network is back (in order, with an idempotency key, so nothing is created twice). A refused change is shown until dismissed. A service worker keeps the pages and files, and the last loaded lists are kept in IndexedDB. Signing out erases all of it.
 - Service workers need `localhost` or HTTPS, so on a LAN address the app works but not offline. Sending happens only while the app is open (no Background Sync).
 
