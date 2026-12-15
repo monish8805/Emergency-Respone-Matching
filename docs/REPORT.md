@@ -4,7 +4,7 @@ Cloud Computing, Infrastructure Project
 
 ## 1. Summary
 
-The system matches emergency requests (water, food, medicine, transportation, shelter) with available resources. Requests are stored in a sharded, replicated key-value store behind a coordinator. Matching runs asynchronously through RabbitMQ. Everything is containerized with Docker and deployed on Kubernetes (minikube), with Docker Compose as an alternative. A web UI lets a user create requests, register resources, trigger matching and watch system health.
+The system matches emergency requests (water, food, medicine, transportation, shelter, plus categories the administrator adds) with available resources. Locations are chosen on a free OpenStreetMap map. Requests are stored in a sharded, replicated key-value store behind a coordinator. Matching runs asynchronously through RabbitMQ. Everything is containerized with Docker and deployed on Kubernetes (minikube), with Docker Compose as an alternative. A web UI lets a user create requests, register resources, trigger matching and watch system health.
 
 Verification done for this report:
 - `npm test`: 14 test files, 190 passed, 6 skipped (the skipped tests need a live RabbitMQ broker).
@@ -30,7 +30,7 @@ Browser -> Web UI (TanStack Start, :3000)
 
 | Component | Role |
 |---|---|
-| Web UI | Create and manage requests and resources, trigger matching, view health. |
+| Web UI | Create requests and resources (place search and map), follow them on live maps, manage categories (admin), run the delivery after a provider accepts (admin), view health. Matching is automatic only. |
 | Request Service | Public REST API. Validates input with Zod, stores through the coordinator, publishes match jobs. |
 | Matching Service | Consumes match jobs, claims a resource atomically, and re-queues stuck `PENDING` requests. |
 | Coordinator | Routes each key to `hash(key) mod 3`. Replicates each write to the shard's 3 nodes and needs 2 acknowledgements. Serializes writes per key, tracks heartbeats and reconciles recovered nodes. Three instances elect one leader with the Bully algorithm; storage nodes fence off replaced leaders by epoch number. |

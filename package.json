@@ -2,7 +2,10 @@
   "name": "emergency-matching",
   "private": true,
   "type": "module",
-  "workspaces": ["shared", "services/*"],
+  "workspaces": [
+    "shared",
+    "services/*"
+  ],
   "scripts": {
     "test": "vitest run",
     "typecheck": "tsc --noEmit -p tsconfig.json"
@@ -12,8 +15,10 @@
     "@types/node": "^22.0.0",
     "@types/supertest": "^6.0.2",
     "supertest": "^7.0.0",
-    "tsx": "^4.19.0",
     "typescript": "^5.6.0",
     "vitest": "^2.1.0"
+  },
+  "dependencies": {
+    "tsx": "^4.19.0"
   }
 }

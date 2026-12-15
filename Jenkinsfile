@@ -86,6 +86,36 @@ pipeline {
             }
         }
 
+        stage('Image scan (Trivy)') {
+            // The gate: every image is scanned for known vulnerabilities, and the build stops here
+            // (nothing is pushed or deployed) when one rated HIGH or CRITICAL has a fix available.
+            // Unfixed ones are ignored, because nobody can act on them. A report and an SBOM (the
+            // list of everything inside each image) are kept with the build.
+            steps {
+                sh '''
+                    mkdir -p trivy-reports
+                    chmod 777 trivy-reports
+                    docker volume create trivy-cache >/dev/null
+                    scan() { docker run --rm -v /var/run/docker.sock:/var/run/docker.sock -v trivy-cache:/root/.cache/ \
+                                 -v "$PWD/trivy-reports:/out" aquasec/trivy:0.58.1 "$@"; }
+                    status=0
+                    for name in coordinator storage-node request-service matching-service auth-service web; do
+                        image="$DOCKERHUB_USR/emergency-$name:$BUILD_NUMBER"
+                        scan image --quiet --format cyclonedx --output "/out/$name-sbom.json" "$image"
+                        scan image --quiet --severity HIGH,CRITICAL --ignore-unfixed --exit-code 1 \
+                             --format table --output "/out/$name-vulnerabilities.txt" "$image" || status=1
+                        cat "trivy-reports/$name-vulnerabilities.txt"
+                    done
+                    exit $status
+                '''
+            }
+            post {
+                always {
+                    archiveArtifacts artifacts: 'trivy-reports/*', allowEmptyArchive: true
+                }
+            }
+        }
+
         stage('Push images') {
             steps {
                 sh '''

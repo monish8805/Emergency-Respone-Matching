@@ -53,6 +53,21 @@ In the UI, sign in as the admin to see system health, or register a requester an
 | 11 | Scale service | `kubectl -n emergency scale deploy/request-service --replicas=4` then `deploy/matching-service --replicas=3` | T2 shows new pods. (The autoscalers in `k8s/70-autoscaling.yaml` will move the count back on their own once CPU is low; `kubectl get hpa -n emergency` shows them) |
 | 12 | System remains available | Submit several requests in the UI while scaling | All accepted and matched |
 
+## Feature tour (Compose, http://localhost:3000, after `node scripts/seed-demo.mjs`)
+
+Demo password for every demo account: the one you set (the seed script prints it). Accounts: `admin` (from `.env`), `asha@demo.example` and `ravi@demo.example` (requesters), `meera@demo.example` and `kiran@demo.example` (providers).
+
+| # | Who | What to do | What to point out |
+|---|-----|-----------|-------------------|
+| A | Admin | Dashboard → **Live map** | Requests red, free resources green; click a dot for category, status and location |
+| B | Admin | **Categories** → **+ Add category** (side panel), then **Delete** one | A deleted category leaves the forms but old requests keep it; **Delete permanently** only appears for an unused one |
+| C | Requester | **New request**: search `Sangareddy`, pick it, submit | The place name is shown, the coordinates are used for matching |
+| D | Provider | **My assignments** → **Accept** | The request stays `ASSIGNED`; the provider cannot complete it |
+| E | Admin | **Requests & deliveries** → set `IN_PROGRESS`, then `COMPLETED` | Only the admin runs the delivery, and only after the provider accepted |
+| F | Provider | Decline an assignment | The request is `PENDING` again; the same resource is not offered for 24 hours |
+| G | Any | **Public feed** → Show / Status filters, click a dot | Anonymous: general area only, no names or contacts |
+| H | Any | The full-screen icon in the top bar | Works on every page |
+
 ## Automated proof
 
 `node scripts/e2e.mjs` (minikube) or `MODE=compose node scripts/e2e.mjs` runs all of the above plus concurrent claims on one resource, a matcher outage and a RabbitMQ outage, and prints PASS/FAIL per test.

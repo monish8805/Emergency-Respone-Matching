@@ -1,0 +1,36 @@
+@page { size: A4; }
+body { font-family: Georgia, "Times New Roman", serif; font-size: 11pt; line-height: 1.5; color: #222; margin: 0; }
+h1, h2, h3, h4, th, figcaption, .toc1, .toc2 { font-family: Helvetica, Arial, sans-serif; }
+h1.chapter { font-size: 24pt; color: #b71c1c; border-bottom: 3px solid #b71c1c; padding-bottom: 6px; margin: 0 0 18px; break-before: page; }
+h1.chapter:first-of-type { break-before: auto; }
+h2 { font-size: 15pt; color: #8e1313; margin: 22px 0 6px; break-after: avoid; }
+h3 { font-size: 12pt; margin: 16px 0 4px; break-after: avoid; }
+p { margin: 6px 0 8px; text-align: justify; }
+table { border-collapse: collapse; width: 100%; margin: 10px 0 14px; font-size: 9.5pt; break-inside: auto; }
+tr { break-inside: avoid; }
+th { background: #b71c1c; color: #fff; text-align: left; padding: 5px 7px; }
+td { border: 1px solid #ddd; padding: 4px 7px; vertical-align: top; }
+tr:nth-child(even) td { background: #faf5f5; }
+code { font-family: Menlo, monospace; font-size: 9pt; background: #f3eded; padding: 0 3px; border-radius: 3px; }
+pre { background: #f6f2f2; border-left: 4px solid #b71c1c; padding: 8px 10px; font-size: 8.8pt; break-inside: avoid; overflow: hidden; }
+pre code { background: none; padding: 0; }
+blockquote { border-left: 4px solid #e0a800; background: #fff8e1; margin: 10px 0; padding: 6px 12px; font-size: 10pt; break-inside: avoid; }
+figure { margin: 12px 0; text-align: center; break-inside: avoid; }
+figure.diagram svg { max-width: 100%; height: auto; max-height: 165mm; width: auto; }
+figure.diagram pre { background: none; border: 0; padding: 0; }
+figure.shot img { max-width: 100%; max-height: 100mm; border: 1px solid #ccc; box-shadow: 0 1px 4px #0003; }
+figcaption { font-size: 9pt; color: #555; margin-top: 4px; }
+ul, ol { margin: 6px 0 8px 20px; padding-left: 8px; }
+li { margin: 3px 0; text-align: justify; }
+.tocpage { break-after: page; } .toch { font-size: 24pt; color: #b71c1c; border-bottom: 3px solid #b71c1c; margin: 0 0 14px; }
+.toc1, .toc2 { display: flex; align-items: baseline; font-size: 10pt; } .toc1 { font-weight: bold; margin-top: 7px; font-size: 10.5pt; } .toc2 { margin-left: 18px; color: #333; }
+.toc1 i, .toc2 i { flex: 1; border-bottom: 1px dotted #999; margin: 0 6px; } .toc1 b, .toc2 b { font-weight: normal; }
+.toc1 b { font-weight: bold; }
+body.cover { background: #fff; height: 297mm; }
+.cv { height: 297mm; box-sizing: border-box; padding: 40mm 25mm; background: linear-gradient(180deg, #fff 0%, #fff 62%, #fbeaea 100%); font-family: Helvetica, Arial; }
+.inst { font-size: 20pt; font-weight: bold; color: #333; } .course { font-size: 13pt; color: #666; margin-top: 4px; }
+.bar { height: 6px; width: 90px; background: #b71c1c; margin: 34mm 0 14mm; }
+.cv h1 { font-size: 34pt; line-height: 1.15; color: #b71c1c; margin: 0; border: 0; }
+.sub { font-size: 13pt; color: #555; margin-top: 8mm; text-align: left; font-family: Helvetica; }
+.team { margin-top: 28mm; } .team h3 { color: #b71c1c; font-size: 13pt; margin-bottom: 6px; } .team table { width: 70%; font-size: 12pt; } .team td { border: 0; border-bottom: 1px solid #ddd; background: none !important; padding: 6px 4px; }
+.repo { margin-top: 24mm; font-size: 11pt; color: #444; } .date { margin-top: 6px; font-size: 11pt; color: #444; }

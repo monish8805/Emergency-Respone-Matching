@@ -31,7 +31,7 @@
 
 ### 30 seconds
 
-> We built a distributed system that matches emergency requests (water, food, medicine, transportation, shelter) with available resources. Requests are stored in our own key-value store, split into 3 shards with 3 copies each. Matching runs asynchronously through RabbitMQ. It runs on Docker Compose and Kubernetes, and keeps working when a storage node or service instance fails.
+> We built a distributed system that matches emergency requests (water, food, medicine, transportation, shelter, and any category the admin adds) with available resources. Requests are stored in our own key-value store, split into 3 shards with 3 copies each. Matching runs asynchronously through RabbitMQ. It runs on Docker Compose and Kubernetes, and keeps working when a storage node or service instance fails.
 
 ### 2 minutes, add these points
 
@@ -109,7 +109,8 @@ Browser ─► Web UI (:3000)
 ### Request life cycle
 
 ```
-PENDING ──matcher──► ASSIGNED ──► IN_PROGRESS ──► COMPLETED
+PENDING ──matcher──► ASSIGNED ──(provider accepts, stays ASSIGNED)──► IN_PROGRESS ──► COMPLETED
+                       (IN_PROGRESS and COMPLETED are set by the admin only)
    │                    │              │
    └────────────────────┴──────────────┴──────► CANCELLED
 ```
@@ -724,7 +725,7 @@ Answer these directly. Explain the cause and the fix.
 These come from reading the code. They have not been reproduced in a test.
 
 **1. Two copies of the same job processed at the same time.**
-Duplicates can come from the sweeper or manual matching. With two or more matchers, matcher B may see the claim matcher A just made and treat it as left over from a crash. Both then try to update the request. One wins; the loser releases the claim, which is the same resource the winner assigned ([worker.ts](../services/matching-service/src/worker.ts#L76)). The request would show `ASSIGNED` while the resource is `AVAILABLE`, so it could be given to a second request.
+Duplicates can come from the sweeper or from a redelivered message. With two or more matchers, matcher B may see the claim matcher A just made and treat it as left over from a crash. Both then try to update the request. One wins; the loser releases the claim, which is the same resource the winner assigned ([worker.ts](../services/matching-service/src/worker.ts#L76)). The request would show `ASSIGNED` while the resource is `AVAILABLE`, so it could be given to a second request.
 *Fix:* when the request update fails, re-read the request and release the resource only if the request does not point to it.
 *Say:* "Sequential redelivery is safe. Concurrent duplicates have a narrow race."
 
@@ -801,3 +802,18 @@ Add API and matcher replicas first. Then address the coordinator, full scans and
 3. **Recovery:** `syncing`, reconcile by highest version, then `up`.
 4. **Consumer crash:** no ack, so RabbitMQ redelivers.
 5. **Broker outage:** request stored as `PENDING`, sweeper queues it later.
+
+
+## 23. Newer features (categories, maps, delivery)
+
+**Q. Who assigns a resource to a request?** Only the matcher, automatically. We removed manual matching on purpose: the admin cannot assign or change a provider's resource. After a provider **accepts**, the request stays `ASSIGNED`; only the **admin** moves it to `IN_PROGRESS` and `COMPLETED`, and not before the provider has accepted (`409`). The provider can accept or decline but never change a stage.
+
+**Q. What if a provider declines?** The request goes back to `PENDING` and that resource is not offered for it again for **24 hours** (`declinedAt` is stored; `DECLINE_RETRY_HOURS` changes it). After that the sweeper offers it again if the resource is free ([match.ts](../shared/src/match.ts), [sweeper.ts](../services/matching-service/src/sweeper.ts)).
+
+**Q. How are categories dynamic?** Each is a record `category:<slug>` in the same quorum store. The admin adds, deletes (soft, `active:false`), restores, and permanently erases only categories that no request or resource ever used. A deleted category disappears from the forms but old requests keep it, so history stays intact. The server enforces it (`400` for a deleted category on new requests and resources). The five defaults are created once, with a marker so an erased default does not come back.
+
+**Q. Why OpenStreetMap and not Google Maps?** It is free, needs no API key or billing account, and has nothing secret to leak into the browser. We use Leaflet for the map and Nominatim for place search; the backend still stores coordinates and measures distance with the haversine formula ([geo.ts](../shared/src/geo.ts)).
+
+**Q. What does the public feed reveal?** Only the type, severity, status, a general area name (city or zone level), an approximate position rounded to about 10 km and the time. Never names, details, contacts, the street or exact coordinates; a test checks this. Free resources are shown the same way.
+
+**Q. Where do place names come from?** The form's search or a reverse lookup of a clicked point. The name is stored in an optional `place` field for display; matching uses only the coordinates.
