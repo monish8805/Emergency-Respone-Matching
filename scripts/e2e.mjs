@@ -57,7 +57,11 @@ const platform =
         start: (name) => k(`scale statefulset ${name} --replicas=1`),
         rabbit: "rabbitmq",
         matching: "matching-service",
-        stopMatching: () => k("scale deployment matching-service --replicas=0"),
+        stopMatching: () => {
+          k("scale deployment matching-service --replicas=0");
+          // The pod keeps serving for its preStop pause and grace period, so wait until it is really gone.
+          k("wait --for=delete pod -l app=matching-service --timeout=90s");
+        },
         startMatching: () => {
           k("scale deployment matching-service --replicas=1");
           k("rollout status deployment/matching-service --timeout=120s");

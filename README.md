@@ -1,7 +1,6 @@
 # Distributed Emergency Resource Matching System 
 
-
-A containerized system that matches emergency requests (water, food, medicine, transportation, shelter) with available resources. Storage is sharded and replicated, matching runs asynchronously through RabbitMQ, and the whole thing runs on Docker Compose or Kubernetes (minikube).
+A containerized system that matches emergency requests (water, food, medicine, transportation, shelter, and any category the administrator adds, such as ambulance or hospital) with available resources, with maps and place search. Storage is sharded and replicated, matching runs asynchronously through RabbitMQ, and the whole thing runs on Docker Compose or Kubernetes (minikube).
 
 ## Architecture:
 
@@ -23,7 +22,7 @@ Browser ─► Web UI (TanStack Start, :3000)
 
 | Component | Role |
 |---|---|
-| **Web UI** (3000) | Create requests, register resources, view and update both, trigger matching, see service/shard health. Its server functions call the Request Service, so the browser never talks to the backend directly. |
+| **Web UI** (3000) | Create requests, register resources, view and update both, pick locations on a map, follow everything on live maps, see service/shard health. Matching is automatic; nobody assigns by hand. Its server functions call the Request Service, so the browser never talks to the backend directly. |
 | **Auth Service** (3008) | Accounts, sign-in, sessions and tokens (see *Accounts and access control*). Internal: only the web server calls it. |
 | **Request Service** (3005) | REST API behind a bearer token: every route checks who the caller is and what they may do. Validates with Zod (locations, sizes, idempotency keys), stores via the coordinator, publishes match jobs to RabbitMQ. |
 | **Matching Service** | Consumes match jobs, claims resources atomically, and periodically re-queues requests that are still `PENDING`. |
@@ -33,7 +32,7 @@ Browser ─► Web UI (TanStack Start, :3000)
 
 ### Locations and matching
 
-A location is either a **zone name** (`Zone A`) or **coordinates** (`12.97, 77.59`; `12.97,77.59` and `(12.97, 77.59)` also work).
+A location is stored as **coordinates** (`12.97, 77.59`; `12.97,77.59` and `(12.97, 77.59)` also work) or, through the API only, a **zone name** (`Zone A`). In the web forms people search for a place by name or click the map; the coordinates are kept for the distance maths and the readable name is kept next to them in an optional `place` field (display only). If a search finds nothing, a button lets the user type latitude and longitude instead.
 
 - Coordinates match resources of the same type **within a distance set by severity**: `LOW` 50 km, `MEDIUM` 100 km, `HIGH` 150 km, `CRITICAL` 200 km (setting `MATCH_RADIUS_KM` uses one distance for all). The nearest resource is chosen first, and the distance is shown in the UI.
 - A zone name matches only the same zone name (case-insensitive).
@@ -48,6 +47,14 @@ Requests are stored as `request:<uuid>`. Resources are stored as `resource:<type
 What a request or resource is *for* (water, food, …) is data, not code. The five above are created on first start; the administrator adds more on the **Categories** page (the **+ Add category** button opens a side panel). `GET /categories` (any signed-in user), `POST /categories {label, description?}` and `DELETE /categories/:slug` (admin).
 
 **Removing is a soft delete.** The category stays stored with `active: false`: nobody can choose it for a *new* request or resource (`400`, and it disappears from both forms), but every existing request and resource keeps it, so lists, the public feed filter, statistics and matching of work already open are unchanged. Adding the same name again restores it. A category's id (`slug`, e.g. `blood_bank`) is made from its name, never changes, and has no hyphen because a resource id is `<type>-<uuid>`.
+
+### Maps, place names and the public feed
+
+- **Free maps.** Leaflet with OpenStreetMap tiles: no API key, no account, no billing. Place search and the reverse lookup of a clicked point use OpenStreetMap's Nominatim, one request per click (its usage rule); only the typed text or the point is sent, nothing about the user. Offline the map stays blank but typing coordinates still works.
+- **Where.** The location field of *New request* and *Register resource* (search a place, click the map, or use my location); the admin dashboard's **Live map**; and the **Public feed** map. **Requests are red, free resources green**; clicking a dot shows its category, severity, status and location.
+- **Place names.** Tables show the place name and the full address on hover. The coordinates stay in the backend.
+- **Public feed** (`/feed`, every signed-in role). *Waiting for a resource* by default: requests still `PENDING`. Filters: **Show** (requests / free resources), type, severity and status (including **All statuses**, `status=ALL`). It shows only the type, severity, status, a general area name (city or zone level, never the street, see `coarseArea` in `shared/src/feed.ts`), the approximate position (one decimal, about 10 km) and the time, never names, details or contacts. Free resources come from `GET /feed/resources` (type and approximate area only).
+- **Demo data.** `node scripts/seed-demo.mjs` loads real places around Hyderabad and Sangareddy (hospitals, ambulances, water, food, shelter, transport) and requests in every state (`DEMO_PASSWORD` overrides the demo password).
 
 ### Deleting data
 
@@ -141,7 +148,7 @@ A request now also carries `severity` (`CRITICAL`/`HIGH`/`MEDIUM`/`LOW`, default
 - **Capacity.** A resource is shared until its units run out. If none can cover a request, it takes what the fullest one has free and the rest waits as a separate request (cancel each part separately). Completed, cancelled and declined requests give their units back.
 - **Contacts.** While a request is `ASSIGNED` or `IN_PROGRESS`, the requester and the provider see each other's name, phone and email.
 
-- **Dashboards.** `/requester` (follow and cancel requests; new ones are made on `/new-request`), `/provider` (manage resources; assignments are accepted, declined and completed on `/assignments`, new resources registered on `/new-resource`), `/admin` (health and statistics), `/all-requests`, `/all-resources`, `/users` (suspend or reactivate), `/categories` (add, remove and restore categories) and `/feed` for everyone. `/` sends each role to its own page.
+- **Dashboards.** `/requester` (follow and cancel requests; new ones are made on `/new-request`), `/provider` (manage resources; assignments are accepted or declined on `/assignments`; the administrator runs the delivery on `/all-requests`, titled *Requests & deliveries*, new resources registered on `/new-resource`), `/admin` (health and statistics), `/all-requests`, `/all-resources`, `/users` (suspend or reactivate), `/categories` (add, delete, restore and permanently erase unused categories) and `/feed` (the public feed with a map) for everyone. Every page has a full-screen icon in the top bar. `/` sends each role to its own page.
 - **Offline.** A change is first saved in IndexedDB, then sent to the web server's `POST /api/sync`. Without a connection it waits there and is sent when the app is open and the network is back (in order, with an idempotency key, so nothing is created twice). A refused change is shown until dismissed. A service worker keeps the pages and files, and the last loaded lists are kept in IndexedDB. Signing out erases all of it.
 - Service workers need `localhost` or HTTPS, so on a LAN address the app works but not offline. Sending happens only while the app is open (no Background Sync).
 
