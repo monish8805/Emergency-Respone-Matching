@@ -12,12 +12,13 @@ export type Action =
   | "request:list-own"
   | "request:read"
   | "request:match"
-  | "request:assign"
   | "resource:register"
   | "resource:list-all"
   | "resource:list-own"
   | "resource:update"
   | "feed:read"
+  | "category:read"
+  | "category:manage"
   | "admin:system"
   | "admin:users"
   | "admin:stats";
@@ -40,11 +41,11 @@ export function can(p: Principal, action: Action, target: Target = {}): boolean 
     case "request:create":
       return p.role === "REQUESTER";
     case "request:list-all":
-    case "request:assign": // choosing the resource by hand
     case "resource:list-all":
     case "admin:system":
     case "admin:users":
     case "admin:stats":
+    case "category:manage":
       return isAdmin(p);
     case "request:list-own":
       return p.role === "REQUESTER";
@@ -52,6 +53,7 @@ export function can(p: Principal, action: Action, target: Target = {}): boolean 
     case "resource:register":
       return p.role === "RESOURCE_PROVIDER";
     case "feed:read":
+    case "category:read":
       return true; // every signed-in role; the feed only ever returns the public view
     case "request:read":
       if (!request) return false;
@@ -64,17 +66,17 @@ export function can(p: Principal, action: Action, target: Target = {}): boolean 
     case "request:match":
       return !!request && (isAdmin(p) || (p.role === "REQUESTER" && owns(p, request.ownerId)));
     case "resource:update":
-      return !!resource && (isAdmin(p) || (p.role === "RESOURCE_PROVIDER" && owns(p, resource.providerId)));
+      // Only the provider who registered it. An administrator can see every resource but not change one.
+      return !!resource && p.role === "RESOURCE_PROVIDER" && owns(p, resource.providerId);
   }
 }
 
 // May this caller request this status change? Who may ask is decided here; whether the lifecycle
 // allows the move (e.g. COMPLETED -> PENDING) is decided separately, so an allowed caller making an
 // illegal move gets 409 and a caller with no right to it gets 403.
-//   ADMIN      any status
+//   ADMIN      any status: runs the delivery (IN_PROGRESS, COMPLETED) once the provider has accepted
 //   REQUESTER  only cancel their own request
-//   PROVIDER   only complete a request that is assigned to one of their resources
-// (A provider accepts or declines an assignment through canRespondToAssignment, not through this.)
+//   PROVIDER   none: a provider only accepts or declines an assignment (canRespondToAssignment)
 export function canSetRequestStatus(
   p: Principal,
   request: EmergencyRequest,
@@ -83,14 +85,6 @@ export function canSetRequestStatus(
 ): boolean {
   if (isAdmin(p)) return true;
   if (p.role === "REQUESTER") return owns(p, request.ownerId) && to === "CANCELLED";
-  if (p.role === "RESOURCE_PROVIDER") {
-    return (
-      to === "COMPLETED" &&
-      !!assignedResource &&
-      request.resourceId === assignedResource.id &&
-      owns(p, assignedResource.providerId)
-    );
-  }
   return false;
 }
 
@@ -99,6 +93,7 @@ export function canRespondToAssignment(p: Principal, request: EmergencyRequest, 
   return (
     p.role === "RESOURCE_PROVIDER" &&
     request.status === "ASSIGNED" &&
+    !request.acceptedAt && // already accepted: nothing left to answer
     !!resource &&
     request.resourceId === resource.id &&
     owns(p, resource.providerId)

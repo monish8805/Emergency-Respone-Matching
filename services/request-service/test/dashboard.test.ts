@@ -29,7 +29,9 @@ describe("public feed", () => {
   it("shows every role the public fields only", async () => {
     const { app, created, resource } = await assigned();
     for (const who of [requester, stranger, admin]) {
-      const res = await request(app).get("/feed").set("authorization", who).expect(200);
+      // Without a filter the feed lists only requests still waiting for a resource; this one is taken.
+      expect((await request(app).get("/feed").set("authorization", who).expect(200)).body.items).toHaveLength(0);
+      const res = await request(app).get("/feed?status=ASSIGNED").set("authorization", who).expect(200);
       expect(res.body.items).toHaveLength(1);
       expect(Object.keys(res.body.items[0]).sort()).toEqual(["area", "createdAt", "ref", "severity", "status", "type"]);
       expect(res.body.items[0]).toMatchObject({ area: "near 13.0, 77.6", severity: "HIGH", status: "ASSIGNED" });
@@ -82,36 +84,22 @@ describe("statistics", () => {
   });
 });
 
-describe("manual matching", () => {
-  async function waiting() {
+describe("manual matching is gone", () => {
+  // Resources are assigned only by the matcher; an administrator cannot pick one by hand.
+  it("has no route to list candidates or assign a resource, for anyone", async () => {
     const store = new MemoryStore();
     const app = createRequestApp({ store, verify: testVerify, publishMatch: async () => {} });
-    const make = async (path: string, who: string, body: object) =>
-      (await request(app).post(path).set("authorization", who).send(body).expect(201)).body;
-    const far = await make("/resources", provider, { type: "water", location: "Zone B" });
-    const food = await make("/resources", provider, { type: "food", location: "Zone A" });
-    const wanted = await make("/requests", requester, { type: "water", location: "Zone A" });
-    const assign = (resourceId: string, who = admin) => request(app).post(`/matching/${wanted.id}`).set("authorization", who).send({ resourceId });
-    return { app, far, food, wanted, assign };
-  }
-
-  it("lets an administrator assign a resource the matcher would not", async () => {
-    const { app, far, wanted, assign } = await waiting();
-    const list = await request(app).get("/matching").set("authorization", admin).expect(200);
-    expect(list.body.items[0].candidates.map((c: { id: string }) => c.id)).toEqual([far.id]);
-    expect((await assign(far.id).expect(200)).body).toMatchObject({ status: "ASSIGNED", resourceId: far.id });
-    await assign(far.id).expect(200);
-    const mine = await request(app).get("/assignments/mine").set("authorization", provider).expect(200);
-    expect(mine.body.items.map((r: { id: string }) => r.id)).toEqual([wanted.id]);
-    expect((await request(app).get("/matching").set("authorization", admin)).body.items).toEqual([]);
+    for (const who of [admin, requester, provider]) {
+      await request(app).get("/matching").set("authorization", who).expect(404);
+      await request(app).post("/matching/some-request").set("authorization", who).send({ resourceId: "water-x" }).expect(404);
+    }
   });
 
-  it("refuses the wrong type and everyone but administrators", async () => {
-    const { app, far, food, assign } = await waiting();
-    await assign(food.id).expect(409);
-    await assign("water-missing").expect(404);
-    await assign(far.id, provider).expect(403);
-    await request(app).get("/matching").set("authorization", requester).expect(403);
+  it("an administrator cannot make a request ASSIGNED by changing its status either", async () => {
+    const store = new MemoryStore();
+    const app = createRequestApp({ store, verify: testVerify, publishMatch: async () => {} });
+    const made = (await request(app).post("/requests").set("authorization", requester).send({ type: "water", location: "Zone A" }).expect(201)).body;
+    await request(app).put(`/requests/${made.id}/status`).set("authorization", admin).send({ status: "ASSIGNED" }).expect(409);
   });
 });
 

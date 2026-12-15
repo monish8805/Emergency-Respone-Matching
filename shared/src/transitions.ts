@@ -21,6 +21,17 @@ export const REQUEST_TRANSITIONS: Record<RequestStatus, readonly RequestStatus[]
 export const canTransition = (from: RequestStatus, to: RequestStatus): boolean =>
   from === to || REQUEST_TRANSITIONS[from].includes(to);
 
+// Has the provider accepted the match? (An IN_PROGRESS request was accepted by definition.)
+export const providerAccepted = (r: { status: RequestStatus; acceptedAt?: string }): boolean =>
+  !!r.acceptedAt || r.status === "IN_PROGRESS" || r.status === "COMPLETED";
+
+// The administrator tried to start or finish a delivery the provider has not accepted yet.
+export class AwaitingProviderError extends Error {
+  constructor() {
+    super("the provider has not accepted this request yet");
+  }
+}
+
 export class InvalidTransitionError extends Error {
   constructor(
     readonly from: RequestStatus,

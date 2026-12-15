@@ -33,24 +33,28 @@ import {
   httpErrorMessage,
   logRequests,
   toFeedItem,
-  distanceBetween,
-  grantUnits,
-  createRemainder,
   byPriority,
-  claimUnits,
   claimsOf,
   freeUnits,
   releaseUnits,
   withClaims,
   userKey,
   type UserRecord,
-  REQUEST_TYPES,
   REQUEST_STATUSES,
   RESOURCE_STATUSES,
   SEVERITIES,
   canTransition,
+  providerAccepted,
+  AwaitingProviderError,
   REQUEST_TRANSITIONS,
   updateRecord,
+  MAX_CATEGORIES,
+  categoryKey,
+  createCategorySchema,
+  ensureDefaultCategories,
+  listCategories,
+  slugFromLabel,
+  type Category,
   type EmergencyRequest,
   type KeyValueStore,
   type Resource,
@@ -137,6 +141,86 @@ export function createRequestApp({ store, verify, publishMatch, checkRabbit, coo
   }
   const isMatched = (r: EmergencyRequest) => r.status === "ASSIGNED" || r.status === "IN_PROGRESS";
 
+  // The five starting categories are created on first use (create-only writes, so replicas can race safely).
+  let seeded: Promise<void> | undefined;
+  const seedCategories = () => (seeded ??= ensureDefaultCategories(store).catch((err) => ((seeded = undefined), Promise.reject(err))));
+  const allCategories = async () => (await seedCategories(), listCategories(store));
+  // Why a NEW request or resource may not use this category, or null when it may. Removed categories
+  // stay valid for everything that already exists (history, matching, status changes): only creating is blocked.
+  const categoryProblem = async (slug: string): Promise<string | null> => {
+    await seedCategories();
+    const category = await store.get<Category>(categoryKey(slug));
+    if (!category) return `category "${slug}" does not exist`;
+    return category.active ? null : `category "${category.label}" is no longer available`;
+  };
+  const rejectCategory = (res: express.Response, problem: string) =>
+    res.status(400).json({ error: "invalid request", details: { fieldErrors: { type: [problem] } } });
+
+  app.get("/categories", async (_req, res) => {
+    assertCan(res, "category:read");
+    res.json({ items: await allCategories() });
+  });
+
+  // Adds a category, or brings a removed one back.
+  app.post("/categories", async (req, res) => {
+    const principal = assertCan(res, "category:manage");
+    const parsed = createCategorySchema.safeParse(req.body);
+    if (!parsed.success) return invalid(res, parsed.error);
+    const slug = slugFromLabel(parsed.data.label);
+    if (!slug) {
+      return res.status(400).json({
+        error: "invalid request",
+        details: { fieldErrors: { label: ["use 2 to 30 letters or digits, starting with a letter"] } },
+      });
+    }
+    const existing = await allCategories();
+    const current = existing.find((c) => c.slug === slug);
+    if (current?.active) return res.status(409).json({ error: `category "${current.label}" already exists` });
+    if (!current && existing.length >= MAX_CATEGORIES) {
+      return res.status(400).json({ error: `at most ${MAX_CATEGORIES} categories` });
+    }
+    const category: Category = {
+      slug,
+      label: parsed.data.label,
+      ...(parsed.data.description ? { description: parsed.data.description } : {}),
+      active: true,
+      createdAt: current?.createdAt ?? new Date().toISOString(),
+      createdBy: current?.createdBy ?? principal.sub,
+    };
+    if (current) {
+      await updateRecord<Category>(store, categoryKey(slug), () => category); // restore
+      return res.json(category);
+    }
+    if (!(await store.cas(categoryKey(slug), null, category))) {
+      return res.status(409).json({ error: "that category was just added, reload the list" });
+    }
+    res.status(201).json(category);
+  });
+
+  // "Delete" only retires the category: nothing that used it is touched, it just stops being offered.
+  // With ?permanent=true a category that is already deleted AND was never used is erased for good; one
+  // with any request or resource keeps its record, because that history needs its name.
+  app.delete("/categories/:slug", async (req, res) => {
+    assertCan(res, "category:manage");
+    await seedCategories();
+    if (req.query.permanent === "true") {
+      const current = await store.get<Category>(categoryKey(req.params.slug));
+      if (!current) return res.status(404).json({ error: "category not found" });
+      if (current.active) return res.status(409).json({ error: "delete the category first, then it can be erased" });
+      const used =
+        (await store.list<EmergencyRequest>(REQUEST_PREFIX)).some((e) => e.value.type === current.slug) ||
+        (await store.list<Resource>(resourcePrefix(current.slug))).length > 0;
+      if (used) return res.status(409).json({ error: "requests or resources still use this category, so it is kept for their history" });
+      await store.delete(categoryKey(current.slug));
+      return res.json({ slug: current.slug, erased: true });
+    }
+    const updated = await updateRecord<Category>(store, categoryKey(req.params.slug), (c) =>
+      c.active ? { ...c, active: false, retiredAt: new Date().toISOString() } : c,
+    );
+    if (!updated) return res.status(404).json({ error: "category not found" });
+    res.json(updated);
+  });
+
   app.post("/requests", async (req, res) => {
     const principal = assertCan(res, "request:create");
     const parsed = createRequestSchema.safeParse(req.body);
@@ -144,6 +228,11 @@ export function createRequestApp({ store, verify, publishMatch, checkRabbit, coo
     if (unknownZone(parsed.data.location)) return rejectZone(res);
     const key = idempotencyKey(req, res);
     if (key === null) return;
+    // A retry of a request that was already stored is answered even if its category has been removed since.
+    const problem = await categoryProblem(parsed.data.type);
+    if (problem && !(key && (await store.get(requestKey(idFromIdempotencyKey(key, principal.sub)))))) {
+      return rejectCategory(res, problem);
+    }
 
     const record: EmergencyRequest = {
       // With an Idempotency-Key the id comes from the key (scoped to the caller, so one user's key
@@ -224,12 +313,14 @@ export function createRequestApp({ store, verify, publishMatch, checkRabbit, coo
   });
 
   // The public view of everybody's requests, newest first (see shared/src/feed.ts). Without a status
-  // filter only open requests are listed.
+  // filter only requests still waiting for a resource (PENDING) are listed.
+  // Ask for another status to see the rest.
   app.get("/feed", async (req, res) => {
     assertCan(res, "feed:read");
     const page = pageParams(req, res);
     if (!page) return;
-    const filters = { type: REQUEST_TYPES, severity: SEVERITIES, status: REQUEST_STATUSES } as const;
+    // Removed categories are still valid filters: their requests are part of the history.
+    const filters = { type: (await allCategories()).map((c) => c.slug), severity: SEVERITIES, status: REQUEST_STATUSES } as const;
     for (const [name, allowed] of Object.entries(filters)) {
       const value = req.query[name];
       if (value !== undefined && !(allowed as readonly unknown[]).includes(value)) {
@@ -239,7 +330,7 @@ export function createRequestApp({ store, verify, publishMatch, checkRabbit, coo
     const { type, severity, status } = req.query;
     const items = (await store.list<EmergencyRequest>(REQUEST_PREFIX))
       .map((e) => toFeedItem(e.value))
-      .filter((r) => (status ? r.status === status : r.status !== "COMPLETED" && r.status !== "CANCELLED"))
+      .filter((r) => r.status === (status ?? "PENDING"))
       .filter((r) => (!type || r.type === type) && (!severity || r.severity === severity))
       .sort((a, b) => b.createdAt.localeCompare(a.createdAt) || b.ref.localeCompare(a.ref));
     res.json(paginate(items, (r) => `${r.createdAt}|${r.ref}`, page.cursor, page.limit));
@@ -275,16 +366,18 @@ export function createRequestApp({ store, verify, publishMatch, checkRabbit, coo
       .filter((r) => all || r.ownerId === principal.sub || (!!r.resourceId && mine.has(r.resourceId)));
     const count = <T,>(items: T[], keys: readonly string[], of: (item: T) => string) =>
       Object.fromEntries(keys.map((k) => [k, items.filter((i) => of(i) === k).length]));
+    // Every category (removed ones too) plus any type found in the data, so history is always counted.
+    const typeKeys = [...new Set([...(await allCategories()).map((c) => c.slug), ...requests.map((r) => r.type), ...resources.map((r) => r.type)])];
     res.json({
       requests: {
         total: requests.length,
         byStatus: count(requests, REQUEST_STATUSES, (r) => r.status),
-        byType: count(requests, REQUEST_TYPES, (r) => r.type),
+        byType: count(requests, typeKeys, (r) => r.type),
       },
       resources: {
         total: resources.length,
         byStatus: count(resources, RESOURCE_STATUSES, (r) => r.status),
-        byType: count(resources, REQUEST_TYPES, (r) => r.type),
+        byType: count(resources, typeKeys, (r) => r.type),
         units: {
           free: resources.reduce((sum, r) => sum + (r.status === "UNAVAILABLE" ? 0 : freeUnits(r)), 0),
           total: resources.reduce((sum, r) => sum + (r.capacity ?? 1), 0),
@@ -323,6 +416,10 @@ export function createRequestApp({ store, verify, publishMatch, checkRabbit, coo
         throw new AuthError(403, "you are not allowed to do this", "forbidden");
       }
       if (!canTransition(r.status, parsed.data.status)) throw new InvalidTransitionError(r.status, parsed.data.status);
+      // The delivery can only be started or finished once the provider has said yes.
+      if (r.status === "ASSIGNED" && !r.acceptedAt && (parsed.data.status === "IN_PROGRESS" || parsed.data.status === "COMPLETED")) {
+        throw new AwaitingProviderError();
+      }
       return { ...r, status: parsed.data.status };
     });
     if (!updated) return res.status(404).json({ error: "request not found" });
@@ -341,6 +438,13 @@ export function createRequestApp({ store, verify, publishMatch, checkRabbit, coo
     if (unknownZone(parsed.data.location)) return rejectZone(res);
     const key = idempotencyKey(req, res);
     if (key === null) return;
+    const problem = await categoryProblem(parsed.data.type);
+    if (
+      problem &&
+      !(key && (await store.get(resourceKey(newResourceId(parsed.data.type, idFromIdempotencyKey(key, principal.sub))))))
+    ) {
+      return rejectCategory(res, problem);
+    }
     const { availability, ...rest } = parsed.data;
     const record: Resource = {
       id: newResourceId(rest.type, key ? idFromIdempotencyKey(key, principal.sub) : randomUUID()),
@@ -372,10 +476,13 @@ export function createRequestApp({ store, verify, publishMatch, checkRabbit, coo
     if (!page) return;
     // ?type=water lists only that type: the storage nodes filter by key prefix themselves.
     const type = req.query.type;
-    if (type !== undefined && !(REQUEST_TYPES as readonly unknown[]).includes(type)) {
-      return res.status(400).json({ error: `type must be one of: ${REQUEST_TYPES.join(", ")}` });
+    if (type !== undefined) {
+      const slugs = (await allCategories()).map((c) => c.slug);
+      if (typeof type !== "string" || !slugs.includes(type)) {
+        return res.status(400).json({ error: `type must be one of: ${slugs.join(", ")}` });
+      }
     }
-    const entries = await store.list<Resource>(type === undefined ? RESOURCE_PREFIX : resourcePrefix(type as (typeof REQUEST_TYPES)[number]));
+    const entries = await store.list<Resource>(type === undefined ? RESOURCE_PREFIX : resourcePrefix(type as string));
     const resources = entries
       .map((e) => e.value)
       .filter((r) => can(principal, "resource:list-all") || r.providerId === principal.sub)
@@ -391,7 +498,7 @@ export function createRequestApp({ store, verify, publishMatch, checkRabbit, coo
     await updateRecord<EmergencyRequest>(store, requestKey(requestId), (r) => {
       if (r.resourceId === resourceId && (r.status === "ASSIGNED" || r.status === "IN_PROGRESS")) {
         released = true;
-        return { ...r, status: "PENDING", resourceId: null, distanceKm: null };
+        return { ...r, status: "PENDING", resourceId: null, distanceKm: null, acceptedAt: undefined };
       }
       return r.status === "PENDING" ? { ...r } : r;
     });
@@ -444,68 +551,6 @@ export function createRequestApp({ store, verify, publishMatch, checkRabbit, coo
     res.json(releasedRequestId ? { ...updated, releasedRequestId } : updated);
   });
 
-  // Manual matching, for administrators: the waiting requests and the free resources to choose from.
-  app.get("/matching", async (_req, res) => {
-    assertCan(res, "request:assign");
-    const requests = (await store.list<EmergencyRequest>(REQUEST_PREFIX))
-      .map((e) => e.value)
-      .filter((r) => r.status === "PENDING")
-      .sort(byPriority());
-    const resources = (await store.list<Resource>(RESOURCE_PREFIX))
-      .map((e) => e.value)
-      .filter((r) => r.status === "AVAILABLE")
-      .sort((a, b) => a.id.localeCompare(b.id));
-    res.json({
-      items: requests.map((request) => ({
-        request,
-        candidates: resources
-          .filter((r) => r.type === request.type && !request.declinedResourceIds?.includes(r.id))
-          .filter((r) => freeUnits(r) > 0)
-          .map((r) => ({ id: r.id, location: r.location, capacity: r.capacity ?? 1, free: freeUnits(r), distanceKm: distanceBetween(request.location, r.location) })),
-      })),
-    });
-  });
-
-  // Assigns the chosen resource to a waiting request. The location is the administrator's judgement;
-  // everything else is checked like an automatic match, and the provider still accepts or declines.
-  app.post("/matching/:requestId", async (req, res) => {
-    assertCan(res, "request:assign");
-    const resourceId = typeof req.body?.resourceId === "string" ? (req.body.resourceId as string) : "";
-    const request = await store.getWithVersion<EmergencyRequest>(requestKey(req.params.requestId));
-    if (!request) return res.status(404).json({ error: "request not found" });
-    // Sending the same choice again (a retry) is harmless.
-    if (request.value.resourceId === resourceId && request.value.status !== "PENDING") return res.json(request.value);
-    if (request.value.status !== "PENDING") return res.status(409).json({ error: "this request is no longer waiting" });
-    const resource = await store.getWithVersion<Resource>(resourceKey(resourceId));
-    if (!resource) return res.status(404).json({ error: "resource not found" });
-    if (resource.value.type !== request.value.type) return res.status(409).json({ error: "the resource is of a different type" });
-    if (request.value.declinedResourceIds?.includes(resourceId)) {
-      return res.status(409).json({ error: "the provider already declined this request with that resource" });
-    }
-    const taken = () => res.status(409).json({ error: "that resource is no longer available" });
-    if (resource.value.status !== "AVAILABLE" || freeUnits(resource.value) < 1) return taken();
-    // A resource with less than asked for covers part; the rest keeps waiting.
-    const units = Math.min(request.value.quantity ?? 1, freeUnits(resource.value));
-    // Claim the units first, then update the request: the same order as the matcher.
-    const claim = claimUnits(resource.value, request.value.id, units);
-    if (!(await store.cas(resourceKey(resourceId), resource.version, claim))) return taken();
-    const assigned: EmergencyRequest = {
-      ...grantUnits({ ...request.value, remainder: undefined }, units),
-      status: "ASSIGNED",
-      resourceId,
-      distanceKm: distanceBetween(request.value.location, resource.value.location),
-    };
-    if (await store.cas(requestKey(assigned.id), request.version, assigned)) {
-      const rest = await createRemainder(store, assigned);
-      if (rest) await publishMatch(rest).catch((err) => console.error(`could not queue ${rest}, the sweeper will retry: ${String(err)}`));
-      return res.json(assigned);
-    }
-    const latest = await store.get<EmergencyRequest>(requestKey(assigned.id));
-    if (latest?.resourceId === resourceId) return res.json(latest);
-    await updateRecord<Resource>(store, resourceKey(resourceId), (r) => releaseUnits(r, assigned.id));
-    res.status(409).json({ error: "the request changed, please try again" });
-  });
-
   // A provider answers the match the system proposed (request ASSIGNED) for one of their resources.
   // Accepting starts the work (IN_PROGRESS). Declining sends the request back to PENDING and the
   // matcher never offers that resource for it again, then looks for another one.
@@ -517,7 +562,7 @@ export function createRequestApp({ store, verify, publishMatch, checkRabbit, coo
     // Accepting twice (a double tap, an offline retry) is harmless: the second one just returns the request.
     if (
       alreadyAcceptedIsFine &&
-      request.status === "IN_PROGRESS" &&
+      providerAccepted(request) &&
       resource &&
       request.resourceId === resource.id &&
       principal.role === "RESOURCE_PROVIDER" &&
@@ -527,7 +572,7 @@ export function createRequestApp({ store, verify, publishMatch, checkRabbit, coo
     }
     if (!canRespondToAssignment(principal, request, resource)) {
       // Not theirs, or not awaiting an answer: say which, once they are known to be the provider.
-      if (resource && principal.role === "RESOURCE_PROVIDER" && resource.providerId === principal.sub && request.status !== "ASSIGNED") {
+      if (resource && principal.role === "RESOURCE_PROVIDER" && resource.providerId === principal.sub && (request.status !== "ASSIGNED" || request.acceptedAt)) {
         return { error: res.status(409).json({ error: "this request is not awaiting an answer", status: request.status }) };
       }
       throw new AuthError(403, "you are not allowed to do this", "forbidden");
@@ -547,9 +592,10 @@ export function createRequestApp({ store, verify, publishMatch, checkRabbit, coo
     const { request, resource } = found;
     if (answeredResource(req) && answeredResource(req) !== resource.id) return otherAssignment(res);
     const updated = await updateRecord<EmergencyRequest>(store, requestKey(request.id), (r) => {
-      if (r.status === "IN_PROGRESS" && r.resourceId === resource.id) return r; // already accepted
-      if (r.status !== "ASSIGNED" || r.resourceId !== resource.id) throw new InvalidTransitionError(r.status, "IN_PROGRESS");
-      return { ...r, status: "IN_PROGRESS" };
+      if (r.resourceId === resource.id && providerAccepted(r)) return r; // already accepted
+      if (r.status !== "ASSIGNED" || r.resourceId !== resource.id) throw new InvalidTransitionError(r.status, "ASSIGNED");
+      // Accepting does not start the delivery: the request stays ASSIGNED until the administrator moves it on.
+      return { ...r, acceptedAt: new Date().toISOString() };
     });
     res.json(updated);
   });
@@ -578,6 +624,7 @@ export function createRequestApp({ store, verify, publishMatch, checkRabbit, coo
         status: "PENDING",
         resourceId: null,
         distanceKm: null,
+        acceptedAt: undefined,
         declinedResourceIds: [...new Set([...(r.declinedResourceIds ?? []), resource.id])],
       };
     });
@@ -644,6 +691,7 @@ export function createRequestApp({ store, verify, publishMatch, checkRabbit, coo
         allowed: REQUEST_TRANSITIONS[err.from],
       });
     }
+    if (err instanceof AwaitingProviderError) return res.status(409).json({ error: err.message });
     if (err instanceof UpdateConflictError) {
       return res.status(409).json({ error: "too many concurrent changes, try again" });
     }

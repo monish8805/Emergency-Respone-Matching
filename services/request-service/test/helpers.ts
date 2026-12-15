@@ -16,7 +16,7 @@ export const bearer = (role: Role, sub: string) => `Bearer test:${role}:${sub}`;
 // For the older tests, which check the request lifecycle, validation and idempotency rather than
 // who may do what: every call is made as a sensible default actor unless the test sets its own
 // Authorization header. Requests are created by a requester, resources by a provider, and
-// everything else (status changes, listing, matching) by an administrator.
+// everything else (request status changes, listing) by an administrator.
 export function asDefaultActor(app: express.Express) {
   return (req: IncomingMessage, res: ServerResponse) => {
     if (!req.headers.authorization) {
@@ -24,6 +24,8 @@ export function asDefaultActor(app: express.Express) {
       const path = (req.url ?? "").split("?")[0];
       if (creating && path === "/requests") req.headers.authorization = bearer("REQUESTER", "requester-1");
       else if (creating && path === "/resources") req.headers.authorization = bearer("RESOURCE_PROVIDER", "provider-1");
+      // Only the owner of a resource may change it (an administrator may not), and provider-1 owns them all here.
+      else if (req.method === "PUT" && path.startsWith("/resources/")) req.headers.authorization = bearer("RESOURCE_PROVIDER", "provider-1");
       else req.headers.authorization = bearer("ADMIN", "admin-1");
     }
     app(req as express.Request, res as express.Response);

@@ -12,7 +12,10 @@ describe("resource keys", () => {
 
   it("reads the type back out of an id", () => {
     expect(parseResourceId("medicine-9f3a")).toEqual({ type: "medicine", uuid: "9f3a" });
-    expect(parseResourceId("not-a-type-9f3a")).toBeNull();
+    // Any well-formed category slug is accepted: a removed category's resources must still be found.
+    expect(parseResourceId("blood_bank-9f3a")).toEqual({ type: "blood_bank", uuid: "9f3a" });
+    expect(parseResourceId("Not A Type-9f3a")).toBeNull();
+    expect(parseResourceId("unknown-9f3a")).toBeNull();
     expect(parseResourceId("water-")).toBeNull();
     expect(parseResourceId("")).toBeNull();
   });

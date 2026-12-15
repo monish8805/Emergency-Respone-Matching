@@ -9,7 +9,7 @@ import {
   type EmergencyRequest,
   type Resource,
 } from "@emergency/shared";
-import { createTestApp } from "./helpers";
+import { bearer, createTestApp } from "./helpers";
 import { processMatch } from "../../matching-service/src/worker";
 
 function setup() {
@@ -26,6 +26,9 @@ async function newResource(ctx: Ctx, type = "water", location = "Zone A"): Promi
 async function newRequest(ctx: Ctx, type = "water", location = "Zone A"): Promise<EmergencyRequest> {
   return (await request(ctx.app).post("/requests").send({ type, location }).expect(201)).body;
 }
+// The provider (provider-1 owns every resource in these tests) accepts the match. The request stays ASSIGNED.
+const accept = (ctx: Ctx, id: string) =>
+  request(ctx.app).post(`/assignments/${id}/accept`).set("authorization", bearer("RESOURCE_PROVIDER", "provider-1")).expect(200);
 const getRequest = (ctx: Ctx, id: string) => ctx.store.get<EmergencyRequest>(requestKey(id));
 const getResource = (ctx: Ctx, id: string) => ctx.store.get<Resource>(resourceKey(id));
 
@@ -39,7 +42,13 @@ describe("request status rules", () => {
     const req = await newRequest(ctx);
     // Put the request into the starting state the way the system would.
     const assigned = from !== "PENDING";
-    await ctx.store.put(requestKey(req.id), { ...req, status: from, resourceId: assigned ? resource.id : null });
+    // An assigned request here has been accepted by its provider; the admin may only run accepted deliveries.
+    await ctx.store.put(requestKey(req.id), {
+      ...req,
+      status: from,
+      resourceId: assigned ? resource.id : null,
+      ...(assigned ? { acceptedAt: new Date().toISOString() } : {}),
+    });
     if (assigned) {
       await ctx.store.put(resourceKey(resource.id), { ...resource, status: "ASSIGNED", availability: false, assignedRequestId: req.id });
     }
@@ -79,9 +88,24 @@ describe("request status rules", () => {
     const res = await newResource(ctx);
     const req = await newRequest(ctx);
     expect(await processMatch(req.id, ctx.store)).toBe("assigned");
+    await accept(ctx, req.id);
+    expect((await getRequest(ctx, req.id))!.status).toBe("ASSIGNED"); // accepting does not start the delivery
     await request(ctx.app).put(`/requests/${req.id}/status`).send({ status: "IN_PROGRESS" }).expect(200);
     await request(ctx.app).put(`/requests/${req.id}/status`).send({ status: "COMPLETED" }).expect(200);
     expect(await getResource(ctx, res.id)).toMatchObject({ status: "AVAILABLE", availability: true, assignedRequestId: null });
+  });
+
+  it("the administrator cannot start or finish a delivery before the provider has accepted it", async () => {
+    const ctx = setup();
+    await newResource(ctx);
+    const req = await newRequest(ctx);
+    expect(await processMatch(req.id, ctx.store)).toBe("assigned");
+    for (const status of ["IN_PROGRESS", "COMPLETED"]) {
+      const res = await request(ctx.app).put(`/requests/${req.id}/status`).send({ status }).expect(409);
+      expect(res.body.error).toMatch(/has not accepted/);
+    }
+    expect((await getRequest(ctx, req.id))!.status).toBe("ASSIGNED");
+    await request(ctx.app).put(`/requests/${req.id}/status`).send({ status: "CANCELLED" }).expect(200); // cancelling is always possible
   });
 
   it("an invalid change loses cleanly against a concurrent valid one", async () => {
@@ -152,14 +176,19 @@ describe("changing the status of an assigned resource", () => {
   it("also returns an in-progress request to PENDING", async () => {
     const ctx = setup();
     const { resource, req } = await assignedPair(ctx);
+    await accept(ctx, req.id);
     await request(ctx.app).put(`/requests/${req.id}/status`).send({ status: "IN_PROGRESS" }).expect(200);
     await request(ctx.app).put(`/resources/${resource.id}/status`).send({ status: "UNAVAILABLE" }).expect(200);
-    expect(await getRequest(ctx, req.id)).toMatchObject({ status: "PENDING", resourceId: null });
+    // back in the queue, and the next match has to be accepted again
+    const back = (await getRequest(ctx, req.id))!;
+    expect(back).toMatchObject({ status: "PENDING", resourceId: null });
+    expect(back.acceptedAt).toBeUndefined();
   });
 
   it("leaves finished requests alone", async () => {
     const ctx = setup();
     const { resource, req } = await assignedPair(ctx);
+    await accept(ctx, req.id);
     await request(ctx.app).put(`/requests/${req.id}/status`).send({ status: "COMPLETED" }).expect(200);
     const res = await request(ctx.app).put(`/resources/${resource.id}/status`).send({ status: "UNAVAILABLE" }).expect(200);
     expect(res.body.releasedRequestId).toBeUndefined();

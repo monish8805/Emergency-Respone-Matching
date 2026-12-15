@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
-import { REQUEST_TYPES, type RequestType } from "./types";
+import { isCategorySlug } from "./categories";
+import type { RequestType } from "./types";
 
 export const REQUEST_PREFIX = "request:";
 export const RESOURCE_PREFIX = "resource:";
@@ -31,7 +32,8 @@ export function parseResourceId(id: string): { type: RequestType; uuid: string }
   const dash = id.indexOf("-");
   if (dash <= 0 || dash === id.length - 1) return null;
   const type = id.slice(0, dash);
-  return (REQUEST_TYPES as readonly string[]).includes(type) ? { type: type as RequestType, uuid: id.slice(dash + 1) } : null;
+  // Only the shape is checked: a resource of a category that was removed later must still be found.
+  return isCategorySlug(type) ? { type, uuid: id.slice(dash + 1) } : null;
 }
 
 // The storage key for a resource id. An id that does not carry a valid type maps to a key that
