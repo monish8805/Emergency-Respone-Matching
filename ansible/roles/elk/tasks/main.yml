@@ -5,7 +5,7 @@
   changed_when: "'created' in logging.stdout or 'configured' in logging.stdout"
 
 - name: Wait until the ELK stack is ready
-  ansible.builtin.command: "{{ kubectl }} -n logging rollout status {{ item }} --timeout=240s"
+  ansible.builtin.command: "{{ kubectl }} -n logging rollout status {{ item }} --timeout=900s"
   loop:
     - deployment/elasticsearch
     - deployment/logstash
