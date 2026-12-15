@@ -17,6 +17,8 @@ pipeline {
         // ID of the Docker Hub "Username with password" credential in Jenkins.
         DOCKERHUB = credentials('dockerhub-creds')
         RABBIT = "rabbitmq-ci-${BUILD_NUMBER}"
+        // Who gets the result of every build (comma separated).
+        NOTIFY_EMAILS = 'revanth2005puppala@gmail.com, monureddig@gmail.com, ghost050906@gmail.com'
     }
 
     stages {
@@ -117,9 +119,9 @@ pipeline {
         }
         always {
             // Needs the Email Extension plugin with an SMTP server set up in Jenkins.
-            // The address is the NOTIFY_EMAIL environment variable set in Jenkins, so it stays out of git.
+            // The recipients are NOTIFY_EMAILS in the environment block above.
             emailext(
-                to: env.NOTIFY_EMAIL ?: '',
+                to: env.NOTIFY_EMAILS,
                 subject: "${env.JOB_NAME} #${env.BUILD_NUMBER}: ${currentBuild.currentResult}",
                 body: """Result: ${currentBuild.currentResult}
 Job: ${env.JOB_NAME}
