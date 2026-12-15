@@ -2,7 +2,7 @@
 
 A containerized system that matches emergency requests (water, food, medicine, transportation, shelter) with available resources. Storage is sharded and replicated, matching runs asynchronously through RabbitMQ, and the whole thing runs on Docker Compose or Kubernetes (minikube).
 
-## Architecture
+## Architecture:
 
 ```
 Browser ─► Web UI (TanStack Start, :3000)
