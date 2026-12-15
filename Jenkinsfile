@@ -115,5 +115,20 @@ pipeline {
         failure {
             echo "Build ${BUILD_NUMBER} failed. Check the stage that is marked red."
         }
+        always {
+            // Needs the Email Extension plugin with an SMTP server set up in Jenkins.
+            // The address is the NOTIFY_EMAIL environment variable set in Jenkins, so it stays out of git.
+            emailext(
+                to: env.NOTIFY_EMAIL ?: '',
+                subject: "${env.JOB_NAME} #${env.BUILD_NUMBER}: ${currentBuild.currentResult}",
+                body: """Result: ${currentBuild.currentResult}
+Job: ${env.JOB_NAME}
+Build: #${env.BUILD_NUMBER}
+Duration: ${currentBuild.durationString.replace(' and counting', '')}
+Details: ${env.BUILD_URL}
+""",
+                attachLog: currentBuild.currentResult != 'SUCCESS'
+            )
+        }
     }
 }
