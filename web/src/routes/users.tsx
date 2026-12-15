@@ -40,17 +40,19 @@ function Users() {
             <tr>
               <th>Name</th>
               <th>Email</th>
+              <th>Phone</th>
               <th>Role</th>
               <th>Status</th>
               <th></th>
             </tr>
           </thead>
           <tbody>
-            {accounts.length === 0 && <EmptyRow columns={5} loading={users.isPending} error={users.error} text="No users." />}
+            {accounts.length === 0 && <EmptyRow columns={6} loading={users.isPending} error={users.error} text="No users." />}
             {accounts.map((a) => (
               <tr key={a.id}>
                 <td>{a.name}</td>
                 <td>{a.email}</td>
+                <td>{a.phone ?? "—"}</td>
                 <td>{ROLE_LABEL[a.role]}</td>
                 <td>
                   <Status value={a.status} />
