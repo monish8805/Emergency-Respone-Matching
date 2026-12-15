@@ -31,7 +31,7 @@ spec:
             periodSeconds: 5
           resources:
             requests: {memory: 1Gi}
-            limits: {memory: 1Gi}
+            limits: {memory: 1536Mi}
 ---
 apiVersion: v1
 kind: Service
