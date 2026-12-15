@@ -2,7 +2,7 @@ pipeline {
     agent any
 
     triggers {
-        // Ask GitHub for new commits about every 2 minutes.
+        // Ask GitHub for new commits every minute.
         // With a webhook (ngrok), replace this line with: githubPush()
         pollSCM('* * * * *')
     }
@@ -104,8 +104,16 @@ pipeline {
 
         stage('Deploy to Kubernetes') {
             steps {
-                // Ansible deploys the images pushed above to minikube.
-                sh 'ansible-playbook ansible/deploy.yml -e dockerhub_user="$DOCKERHUB_USR" -e image_tag="$BUILD_NUMBER"'
+                // Ansible deploys the images pushed above to minikube. The passwords
+                // come from the encrypted ansible/group_vars/all/vault.yml; its key is
+                // the Jenkins "Secret file" credential 'ansible-vault-pass'.
+                withCredentials([file(credentialsId: 'ansible-vault-pass', variable: 'VAULT_PASS_FILE')]) {
+                    sh '''
+                        ansible-playbook ansible/deploy.yml \
+                            -e dockerhub_user="$DOCKERHUB_USR" -e image_tag="$BUILD_NUMBER" \
+                            --vault-password-file "$VAULT_PASS_FILE"
+                    '''
+                }
             }
         }
     }
