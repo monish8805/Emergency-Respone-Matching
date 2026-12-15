@@ -40,7 +40,7 @@ A location is either a **zone name** (`Zone A`) or **coordinates** (`12.97, 77.5
 
 ### How data is keyed
 
-Requests are stored as `request:<uuid>`. Resources are stored as `resource:<type>:<uuid>`, and a resource id is `<type>-<uuid>` (for example `water-9f3a…`), so the type is part of the key and an id alone is enough to find it. Listing takes a key prefix and each storage node applies it itself, so the matcher asks for `resource:water:` and receives only water resources instead of every record on every shard. (The resource list in the UI asks for all types.) Data written with the older `resource:<uuid>` keys is not found by the new code: reset the volumes (`docker compose down -v`, or delete the namespace on Kubernetes) after upgrading.
+Requests are stored as `request:<uuid>`. Resources are stored as `resource:<type>:<uuid>`, and a resource id is `<type>-<uuid>` (for example `water-9f3a…`), so the type is part of the key and an id alone is enough to find it. Listing takes a key prefix and each storage node applies it itself, so the matcher asks for `resource:water:` and receives only water resources instead of every record on every shard. (The resource list in the UI asks for all types.) Data written with the older `resource:<uuid>` keys is not found by the new code: reset the volumes (`docker compose down -v`, or delete the namespace on Kubernetes) and after upgrading.
 
 ### Deleting data
 
