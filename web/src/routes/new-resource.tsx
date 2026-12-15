@@ -1,6 +1,7 @@
 import { useState, type FormEvent } from "react";
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import { Layout } from "../components/Layout";
+import { LocationPicker } from "../components/Map";
 import { Messages, TypeSelect, useAction, useChosenType } from "../components/common";
 import { userWithRole } from "../guard";
 
@@ -56,8 +57,9 @@ function ResourceForm({ busy, onSubmit }: { busy: boolean; onSubmit: (body: Reco
       <label>
         Location
         <input value={location} onChange={(e) => setLocation(e.target.value)} placeholder="Zone A  or  12.97, 77.59" required />
-        <small className="hint">A zone name, or latitude, longitude. A zone name only matches the same zone.</small>
+        <small className="hint">A zone name, or latitude, longitude. A zone name only matches the same zone. Or pick it on the map.</small>
       </label>
+      <LocationPicker value={location} onPick={setLocation} />
       <label className="check">
         <input type="checkbox" checked={availability} onChange={(e) => setAvailability(e.target.checked)} />
         Available now
